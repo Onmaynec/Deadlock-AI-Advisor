@@ -7,7 +7,7 @@ var DAA_INFERENCE = (function () {
   function ctx(state) {
     var s=DAA.context(null,state);
     return JSON.stringify([s.heroId,s.enemyHeroIds.slice().sort(),s.owned.slice().sort(),
-      s.souls,s.slots,s.threats,s.pinned,s.sessionEpoch,s.enemyItemIds.slice().sort(),s.strategy]);
+      s.souls,s.slots,s.threats,s.pinned,s.sessionEpoch,s.enemyItemIds.slice().sort(),s.strategy,s.matchPhase,s.matchAdaptive]);
   }
   function validate(catalog, state, proposal) {
     if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal))

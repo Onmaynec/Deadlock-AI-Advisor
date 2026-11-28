@@ -72,6 +72,7 @@ var DAA_ROUTE = (function () {
           var routeStep = {id:pick.id,name:pick.name,cost:pick.cost,
             fullCost:pick.fullCost,componentId:pick.componentId,
             remaining:remaining,reason:pick.reason,pinned:pick.pinned};
+          if(pick.matchReason)routeStep.matchReason=pick.matchReason;
           next.push({owned:newOwned,money:remaining,
             spent:node.spent+pick.cost,steps:node.steps.concat([routeStep]),
             reward:node.reward+edgeScore(pick,i)});

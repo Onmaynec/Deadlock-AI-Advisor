@@ -2,9 +2,11 @@
 
 **Native Panorama HUD mod for Deadlock.** The player sees and controls the panel **inside the game**, not in an external window. The distributable is a Source 2 VPK: no DLL injection, process-memory reading or shop automation.
 
-**Status: v1.1.0 / experimental — real-client acceptance pending.** The native UI and offline recommendation engine are implemented in source. Live neural inference, automatic inventory/enemy-item tracking and end-to-end game verification are NOT implemented. The game HUD now has an experimental read-only opponent-roster adapter, requiring real-client confirmation. A scoped read-only HUD currency adapter now exists, but its in-game numeric behavior remains unverified. Do not treat this build as a finished AI assistant.
+**Status: v1.2.0 / experimental — real-client acceptance pending.** The native UI and offline recommendation engine are implemented in source. Live neural inference, automatic inventory/enemy-item tracking and end-to-end game verification are NOT implemented. The game HUD now has an experimental read-only opponent-roster adapter, requiring real-client confirmation. A scoped read-only HUD currency adapter now exists, but its in-game numeric behavior remains unverified. Do not treat this build as a finished AI assistant.
 
 ## Implemented
+
+- **v1.2.0 Match Intelligence:** open **Контекст матча**, choose the phase manually, optionally enable adaptive scoring, and see the provenance of hero, currency, enemy roster and manually annotated threats. The same bounded phase preferences apply to the shortlist, strategy comparison and purchase route. No automatic timer or hidden state is used. Existing DAA1 codes remain compatible, and session-specific phase resets on a new match/import. See [Match Intelligence (RU)](docs/MATCH_INTELLIGENCE.md).
 
 - **v1.1.0 Native Client Validation:** Steam build ID (when available), fingerprint of actual stock Panorama resources, source provenance, matching bundle/installation evidence, anonymized HUD diagnostic export, conflict detection and transactional recovery. See [Native Client Validation (Windows, RU)](docs/NATIVE_CLIENT_VALIDATION.md). Automated tests still do **not** prove in-game compatibility.
 

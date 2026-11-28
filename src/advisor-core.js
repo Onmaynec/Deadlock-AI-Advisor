@@ -95,9 +95,11 @@ var DAA = (function () {
       enemyHeroIds:ids(s.enemyHeroIds,knownHeroes).filter(function(v){return v!==hero;}).slice(0,6),
       enemyItemIds:ids(s.enemyItemIds,knownItems,12),threats:threats,
       sessionEpoch:integer(s.sessionEpoch)||0,
-      strategy:['balanced','survival','pressure','budget'].indexOf(s.strategy)>=0?s.strategy:'balanced'};
+      strategy:['balanced','survival','pressure','budget'].indexOf(s.strategy)>=0?s.strategy:'balanced',
+      matchPhase:['early','mid','late'].indexOf(s.matchPhase)>=0?s.matchPhase:'unknown',
+      matchAdaptive:s.matchAdaptive===true};
   }
-  function recommend(catalog, snapshot, limit) {
+  function candidates(catalog, snapshot) {
     var items = normalise(catalog);
     var state = context(catalog,snapshot,items);
     var available = state.souls, knownBudget=available!==null;
@@ -141,12 +143,13 @@ var DAA = (function () {
       var fullInventory = usedSlots >= slotLimit && !ownedComponent;
       if (fullInventory) return;
       var canBuy = knownBudget ? effectiveCost <= available : null;
-      var why = [];
+      var why = [], counterThreats=[];
       var strength = 0;
       var counters = COUNTERS[key(it.name)] || {};
       THREATS.forEach(function (threat) {
         if (threats[threat] && counters[threat]) {
           strength += counters[threat];
+          counterThreats.push(threat);
           why.push({
             healing: 'Может помочь против восстановления здоровья',
             control: 'Стоит рассмотреть против контроля',
@@ -193,7 +196,7 @@ var DAA = (function () {
       else if (!canBuy) why.push('Недостаёт ' + (effectiveCost - available) + ' душ');
       scored.push({id: it.id, name: it.name, cost: effectiveCost, fullCost: it.cost,
         slot: it.slot, componentId: ownedComponent ? ownedComponent.id : null,
-        pinned: pinned[it.id] !== undefined,
+        pinned: pinned[it.id] !== undefined, counterThreats:counterThreats,
         score: Math.round(score * 100) / 100, affordable: canBuy,
         reason: why.join('. ')});
     });
@@ -201,12 +204,15 @@ var DAA = (function () {
       return b.score - a.score || Number(b.affordable === true) - Number(a.affordable === true) ||
         a.cost - b.cost || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     });
-    return scored.slice(0, Math.max(0, Math.min(80, money(limit == null ? 5 : limit))));
+    return scored;
   }
-  function plan(catalog, snapshot, count) {
+  function recommend(catalog,snapshot,limit) {
+    return candidates(catalog,snapshot).slice(0,Math.max(0,Math.min(80,money(limit==null?5:limit))));
+  }
+  function plan(catalog, snapshot, count, includeAll) {
     var state = context(catalog,snapshot);
     var available=state.souls, owned=state.owned, slots=state.slots;
-    var rows = recommend(catalog, state, count == null ? 6 : count);
+    var rows = includeAll===true?candidates(catalog,state):recommend(catalog, state, count == null ? 6 : count);
     return {
       items: rows, usedSlots: owned.length, slotLimit: slots,
       freeSlots: Math.max(0,slots-owned.length), available: available,
@@ -218,7 +224,7 @@ var DAA = (function () {
         }))
     };
   }
-  return {recommend:recommend,plan:plan,normalise:normalise,key:key,money:money,
+  return {recommend:recommend,candidates:candidates,plan:plan,normalise:normalise,key:key,money:money,
     id:id,integer:integer,budget:budget,capacity:capacity,ids:ids,context:context,threats:THREATS};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = DAA;

@@ -209,7 +209,24 @@ See docs/STABILITY_HOTFIX.md.
 - [ ] Confirm Windows real-client rollback and record user-attested evidence for the exact installed game build
 - [ ] Independently validate live-client compatibility before removing experimental status
 
-See docs/NATIVE_CLIENT_VALIDATION.md. A user-attested report is evidence, not an independent game-client validation. The next functional milestone is v1.2.0 — Match Intelligence, gated on verified live sources.
+See docs/NATIVE_CLIENT_VALIDATION.md. A user-attested report is evidence, not an independent game-client validation. Live source expansion is gated on verified live sources.
+
+## v1.2.0 — Match Intelligence (experimental)
+
+- [x] Explicit manual phase selection (unknown / early / mid / late); no guessed timer
+- [x] Source provenance and coverage counts for phase, hero, balance, roster and manual inventory
+- [x] Distinguish manually toggled threats from heuristics of user-confirmed opponent items
+- [x] Reject ambiguous visible hero classes; invalidate stale auto-hero view immediately
+- [x] Opt-in bounded phase preferences for real legal catalog candidates, including candidates beyond the old top-80 cutoff
+- [x] Consistent adaptive shortlist, profile comparison and purchase route; preserve budget, components, inventory and pin priority
+- [x] Invalidate decision cache and future model context when phase/adaptation changes
+- [x] Reset phase on match/hero reset or blueprint import; keep DAA1 compatibility
+- [x] Regression, Panorama mock and compiled VPK tests; extend privacy-safe acceptance counters
+- [ ] Validate phase controls, explanation layout and adaptive route in a real Deadlock client
+- [ ] Verify an explicitly permitted game clock/match-boundary source before enabling automatic phases
+- [ ] Confirm live HUD reads and automatic inventory attribution with permitted sources
+
+See docs/MATCH_INTELLIGENCE.md. Next milestone: v1.3.0 — Knowledge Engine (versioned, explainable catalog and counter-effect evidence; offline first).
 
 ## Next steps
 

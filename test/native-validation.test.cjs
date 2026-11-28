@@ -141,3 +141,13 @@ test('malformed directory trees and corrupt resource CRC are rejected',()=>temp(
   fs.writeFileSync(file,good.subarray(0,30));
   assert.throws(()=>readVpkIndex(file),/VPK tree length/);
 }));
+
+test('v1.2 match context acceptance requires phase and adaptation observations',()=>{
+  const form=template(bound),hud=observations();
+  CHECKS.forEach(c=>form.checks[c.id]='pass');
+  hud.observations.adaptiveToggled=0;
+  assert.equal(evaluate(bound,form,hud).outcome,'incomplete');
+  assert.deepEqual(evaluate(bound,form,hud).missingHudObservations,['match-context']);
+  hud.observations.adaptiveToggled=1;
+  assert.equal(evaluate(bound,form,hud).outcome,'user-reported-complete');
+});

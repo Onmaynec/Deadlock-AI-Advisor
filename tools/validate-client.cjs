@@ -18,6 +18,7 @@ const CHECKS=[
   {id:'roster',description:'Видимый состав соответствует HUD; при недоступности работает ручной режим',optionalSource:true},
   {id:'blueprint',description:'Вставка, проверка и применение кода не меняют фактический игровой инвентарь'},
   {id:'clipboard',description:'Копирование проверено в реальном клиенте или доступен ручной Ctrl+C',optionalSource:true},
+  {id:'match-context',description:'Ручная фаза и адаптация меняют объяснения; Новый матч очищает фазу'},
   {id:'rollback',description:'После удаления VPK и штатной проверки файлов клиент запускается'}
 ];
 const validHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -72,7 +73,7 @@ function evaluate(bound,attestation,hud) {
     for(const [id,requirements] of Object.entries({
       launch:['uiCreated'],hotkey:['hotkeyRegistered','hotkeyInvoked'],shop:['shopOpened','shopClosed'],
       hero:['heroObserved'],souls:['soulsObserved'],roster:['rosterObserved'],
-      blueprint:['textEntryChanged','blueprintValidated','blueprintApplied']}))
+      blueprint:['textEntryChanged','blueprintValidated','blueprintApplied'],'match-context':['phaseSelected','adaptiveToggled']}))
       if(checks[id]==='pass'&&requirements.some(r=>!o[r]))absent.push(id);
     if(checks.clipboard==='pass'&&observed.clipboardAvailable&&!o.clipboardRequested)absent.push('clipboard');
   }

@@ -1,4 +1,4 @@
-/* Deadlock AI Advisor v1.0.0: native, in-game Panorama UI.
+/* Deadlock AI Advisor: native, in-game Panorama UI.
  * Runtime imports DAA, DAA_TELEMETRY and DAA_CATALOG from VPK build.
  * No browser, external overlay, DLL, process memory reading or hidden-game-data access.
  */
@@ -24,6 +24,7 @@
     planPins: [], enemyHeroIds: [], enemyItemIds: [], slots: 9,
     purchaseEvidence: null, showPurchases: false, showRoute: false,
     strategy: 'balanced', comparisonOpen: false,
+    matchPhase:'unknown', matchAdaptive:false, matchOpen:false,
     blueprintOpen:false, blueprintPending:null, blueprintMessage:'',
     itemSearchOpen: false, itemSearchQuery: '',
     rosterMode: 'auto', rosterEvidence: null,
@@ -37,6 +38,7 @@
   var recentPurchases, enemyItemsRow, purchaseFeedHeader, searchBox, searchResults;
   var routeStatus, routeList;
   var strategyButton, strategyEvidence, comparisonPanel;
+  var matchButton,matchPanel,phaseButton,adaptiveButton,matchSummary,matchSources,matchThreats;
   var blueprintPanel, blueprintEntry, blueprintStatus;
   var inventorySearchBox, inventorySearchResults, inventoryNoticeLabel, sourceHealthPanel;
 
@@ -69,6 +71,7 @@
   }
   function resetAnnotations() {
     model.sessionEpoch++;
+    model.matchPhase='unknown';
     // Never reuse manually marked enemy threats or "purchased" items for another hero.
     model.threats = {healing:false,control:false,bullets:false,spirit:false};
     model.owned = [];
@@ -106,15 +109,16 @@
     var alive = find('gameplay_hud_alive');
     var cross = alive && alive.FindChildTraverse('crosshair');
     var progress = cross && cross.FindChildTraverse('progress');
+    var found=[];
     for (var i = 0; i < heroes.length; i++) {
       var cls = String(heroes[i].className || '');
       if (!cls) continue;
       var full = cls.indexOf('hero_') === 0 ? cls : 'hero_' + cls;
       if (has(shop, full) || has(progress, full) ||
           has(shop, full.replace(/^hero_/, '')) || has(progress, full.replace(/^hero_/, '')))
-        return String(heroes[i].id);
+        found.push(String(heroes[i].id));
     }
-    return '';
+    return found.length===1?found[0]:'';
   }
   function pollHero() {
     var next = detectGameHero();
@@ -142,7 +146,7 @@
     return null;
   }
   function currentHero() {
-    var id = model.manualHero || model.heroId;
+    var id = model.manualHero || (model.heroLostAt<0?model.heroId:'');
     for (var i = 0; i < heroes.length; i++)
       if (String(heroes[i].id) === id) return heroes[i];
     return null;
@@ -268,14 +272,15 @@
       owned:model.owned, threats:currentThreats(),
       pinned:model.planPins, enemyHeroIds:activeEnemyIds(), slots:model.slots,
       enemyItemIds:model.enemyItemIds, sessionEpoch:model.sessionEpoch,
-      strategy:model.strategy
+      strategy:model.strategy,matchPhase:model.matchPhase,matchAdaptive:model.matchAdaptive
     };
     snapshot=DAA.context(DAA_CATALOG,snapshot);
     var key=DAA_INFERENCE.contextSignature(snapshot);
     if(!decisionCache || decisionCache.key!==key) {
-      var computed=DAA.plan(DAA_CATALOG,snapshot,80);
-      decisionCache={key:key,plan:computed,options:model.strategy==='balanced'?
-        computed.items.slice(0,6):DAA_STRATEGY.rank(DAA_CATALOG,snapshot,model.strategy,6,computed.items),
+      var adaptive=DAA_MATCH.enabled(snapshot);
+      var computed=DAA.plan(DAA_CATALOG,snapshot,80,adaptive);
+      decisionCache={key:key,plan:computed,options:!adaptive&&model.strategy==='balanced'?
+        computed.items.slice(0,6):DAA_MATCH.rank(DAA_CATALOG,snapshot,model.strategy,6,computed.items),
         audit:DAA_STRATEGY.audit(DAA_CATALOG,snapshot),comparison:null,route:null};
     }
     var plan=decisionCache.plan,options=decisionCache.options;
@@ -284,10 +289,11 @@
     text(strategyEvidence,'Локальный профиль (без LLM): '+profile.description+
       ' · герой: '+(audit.heroKnown ? 'из каталога':'не подтверждён')+
       ' · статистика врагов: '+audit.matchupsCovered+'/'+audit.enemyCount);
+    displayMatch(snapshot);
     displayComparison(snapshot);
     if (model.showRoute) {
       if(!decisionCache.route)decisionCache.route=DAA_ROUTE.run(DAA_CATALOG,snapshot,3,
-        function(cat,s,limit){return DAA_STRATEGY.rank(cat,s,model.strategy,limit);});
+        function(cat,s,limit){return DAA_MATCH.rank(cat,s,s.strategy,limit);});
       displayRoute(decisionCache.route);
     }
     else text(routeStatus,'');
@@ -340,12 +346,38 @@
     });
     updateDiagnostic();
   }
+  function displayMatch(snapshot) {
+    var gold=budgetState();
+    var report=DAA_MATCH.assess(DAA_CATALOG,snapshot,{
+      hero:model.manualHero?'manual':snapshot.heroId?'hud-observed':'unknown',
+      budget:gold.status==='manual'?'manual':gold.status==='live'?'hud-observed':'unknown',
+      roster:model.rosterMode==='manual'?'manual':
+        model.rosterEvidence&&model.rosterEvidence.status==='live'?'hud-observed':'unknown'
+    },model.threats);
+    var words={unknown:'нет данных',manual:'вручную','hud-observed':'наблюдение HUD (эксп.)'};
+    text(labelOfButton(matchButton),model.matchOpen?'Свернуть контекст':'Контекст матча');
+    matchPanel.SetHasClass('DAAMatchOpen',model.matchOpen);
+    text(matchSummary,'Фаза: '+report.phaseName+(report.phase!=='unknown'?' [вручную]':'')+
+      ' · '+(report.adaptive?'адаптация активна':report.requestedAdaptive?'адаптация ждёт фазу':'обычная стратегия')+
+      ' · сведений '+report.knownFields+'/'+report.totalFields);
+    text(labelOfButton(phaseButton),'Фаза: '+report.phaseName);
+    text(labelOfButton(adaptiveButton),model.matchAdaptive?'Адаптация: вкл':'Адаптация: выкл');
+    text(matchSources,'Герой: '+words[report.sources.hero]+' · баланс: '+words[report.sources.budget]+
+      ' · состав: '+words[report.sources.roster]+' ('+report.rosterCount+' отмечено)'+
+      ' · инвентарь: ручные отметки '+report.ownedCount+'; слоты: вручную. Число полей — не вероятность.');
+    var descriptions={'manual-and-item-hint':'флаг + эвристика предмета',manual:'ручной флаг',
+      'item-hint':'эвристика отмеченного предмета','not-assessed':'нет оценки'};
+    text(matchThreats,report.threats.map(function(row){
+      return row.name+': '+descriptions[row.status]+(row.itemHints?' ('+row.itemHints+')':'');
+    }).join(' · ')+(report.unmappedEnemyItems?' · Без эвристики: '+report.unmappedEnemyItems:'')+
+      '. Отсутствие отметок не означает отсутствие угроз.');
+  }
   function displayComparison(snapshot) {
     if(!valid(comparisonPanel))return;
     comparisonPanel.SetHasClass('DAACompareOpen',model.comparisonOpen);
     clear(comparisonPanel);
     if(!model.comparisonOpen)return;
-    if(!decisionCache.comparison)decisionCache.comparison=DAA_STRATEGY.compare(DAA_CATALOG,snapshot,decisionCache.plan.items);
+    if(!decisionCache.comparison)decisionCache.comparison=DAA_MATCH.compare(DAA_CATALOG,snapshot,decisionCache.plan.items);
     var comparison=decisionCache.comparison;
     comparison.profiles.forEach(function(p) {
       var row=el('Panel',comparisonPanel,'DAACompareRow');
@@ -357,6 +389,7 @@
           (candidate.affordable===true?' · подтверждённо доступно':
            candidate.affordable===null?' · баланс неизвестен':' · накопить')) :
           'Нет кандидатов в текущем каталоге');
+      if(candidate&&candidate.matchReason)el('Label',row,'DAAEvidence','Адаптация: '+candidate.matchReason);
       if(p.id!==model.strategy)
         button(row,'Выбрать '+p.name,'DAAButton',function(){
           model.strategy=p.id;render();
@@ -378,7 +411,7 @@
       text(routeStatus,'Инвентарь превышает вместимость. Удалите лишние отметки.');
       return;
     }
-    text(routeStatus,'Маршрут ('+DAA_STRATEGY.profile(model.strategy).name+') на текущие ' + route.balance +
+    text(routeStatus,'Маршрут ('+DAA_STRATEGY.profile(model.strategy).name+(model.matchAdaptive&&model.matchPhase!=='unknown'?' · '+DAA_MATCH.phaseName(model.matchPhase):'')+') на текущие ' + route.balance +
       ' душ · расход ' + route.spent + ' · остаток ' + route.remaining +
       ' · без прогноза будущих доходов');
     if (!route.steps.length) {
@@ -390,6 +423,7 @@
         (i+1)+'. '+it.name+' · '+it.cost+' душ'+
         (it.componentId ? ' (улучшение)' : ''));
       el('Label',row,'DAAEvidence','Останется: '+it.remaining);
+      if(it.matchReason)el('Label',row,'DAAEvidence','Адаптация: '+it.matchReason);
     });
     if (route.saveFor) {
       el('Label',routeList,'DAASavingTarget','Альтернатива: накопить ещё ' +
@@ -710,6 +744,7 @@
     // The user explicitly confirms replacing ALL local build annotations.
     // No HUD telemetry, game inventory or actual shop state is modified.
     model.sessionEpoch++;
+    model.matchPhase='unknown';
     model.manualHero=s.heroId;
     model.rosterMode='manual';
     model.rosterEvidence=null;
@@ -774,6 +809,21 @@
     button(moneyRow,'−500','DAAButton',function(){editSouls(-500);});
     button(moneyRow,'+500','DAAButton',function(){editSouls(500);});
     evidenceLabel=el('Label',widget,'DAAEvidence','');
+    matchButton=button(widget,'Контекст матча','DAAButton',function(){
+      model.matchOpen=!model.matchOpen;render();
+    });
+    matchSummary=el('Label',widget,'DAAEvidence','');
+    matchPanel=el('Panel',widget,'DAAMatchPanel');
+    el('Label',matchPanel,'DAAEvidence','Фаза задаётся вручную. Таймер игры не читается. Нажмите «Новый матч» при смене матча.');
+    var matchControls=el('Panel',matchPanel,'DAARow');
+    phaseButton=button(matchControls,'Фаза: Не задана','DAAButton',function(){
+      model.matchPhase=DAA_MATCH.nextPhase(model.matchPhase);nativeDiagnostics.mark('phaseSelected');render();
+    });
+    adaptiveButton=button(matchControls,'Адаптация: выкл','DAAButton',function(){
+      model.matchAdaptive=!model.matchAdaptive;nativeDiagnostics.mark('adaptiveToggled');render();
+    });
+    matchSources=el('Label',matchPanel,'DAAEvidence','');
+    matchThreats=el('Label',matchPanel,'DAAEvidence','');
     el('Label',widget,'DAASection','СОСТАВ ПРОТИВНИКОВ · HUD / РУЧНОЙ РЕЖИМ');
     roster=el('Panel',widget,'DAARoster');
     rosterPicker=el('Panel',widget,'DAAPicker');
@@ -902,7 +952,7 @@
     model.seconds += 0.6;
     try {
       // One failing HUD adapter must not block the other read-only adapters.
-      try {pollHero();} catch(e) {nativeDiagnostics.mark('heroProbeError');$.Msg('[DAA] hero probe unavailable');}
+      try {pollHero();} catch(e) {if(model.heroLostAt<0)model.heroLostAt=model.seconds;nativeDiagnostics.mark('heroProbeError');$.Msg('[DAA] hero probe unavailable');}
       var samples = healthMonitor.sample(hud,model.seconds);
       model.evidence = samples.souls;
       model.rosterEvidence = samples.roster;
@@ -918,7 +968,7 @@
       }
       if(model.visible) {
         var effective=budgetState();
-        var stateKey=model.heroId+'/'+model.manualHero+'/'+
+        var stateKey=model.heroId+'/'+model.manualHero+'/'+(model.heroLostAt>=0)+'/'+
           model.soulsMode+'/'+String(effective.value)+'/'+effective.status+'/' +
           model.owned.join(',')+'/'+JSON.stringify(model.threats)+'/'+model.debug+'/'+
           model.planPins.join(',')+'/'+model.enemyItemIds.join(',')+'/'+
