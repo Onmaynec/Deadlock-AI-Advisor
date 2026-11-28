@@ -178,6 +178,22 @@ See docs/STRATEGY_LAB.md.
 
 See docs/BUILD_BLUEPRINTS.md.
 
+## v1.0.1 — Stability Hotfix (experimental)
+
+- [x] Share budget, ID, capacity and match-context normalization across the offline engines
+- [x] Default to nine slots consistently; block over-capacity recommendations and unsafe annotations
+- [x] Preserve undo history when restored items would exceed current capacity
+- [x] Recheck manual-to-auto HUD transitions; clear annotations on conflicting hero changes
+- [x] Read the release version from package.json in the installer, manifest, doctor, HUD and sync requests
+- [x] Validate catalog structure, prices, IDs, components and sample references before build/update
+- [x] Save one authoritative JSON snapshot atomically; reject stale concurrent matchup writes
+- [x] Cache expensive calculations by normalized context; reuse baseline ranking across profiles
+- [x] Add regression, Panorama mock and full VPK fixture tests
+- [ ] Confirm Windows and Linux GitHub Actions checks for the release commit
+- [ ] Validate the compiled VPK in a running Deadlock client
+
+See docs/STABILITY_HOTFIX.md. Next milestone: v1.1.0 — Native Client Validation.
+
 ## Next steps
 
 - Test the latest compiled VPK directly in an actual Deadlock client (Issues #2 and #5)

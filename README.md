@@ -2,9 +2,11 @@
 
 **Native Panorama HUD mod for Deadlock.** The player sees and controls the panel **inside the game**, not in an external window. The distributable is a Source 2 VPK: no DLL injection, process-memory reading or shop automation.
 
-**Status: v1.0.0 / experimental.** The native UI and offline recommendation engine are implemented in source. Live neural inference, automatic inventory/enemy-item tracking and end-to-end game verification are NOT implemented. The game HUD now has an experimental read-only opponent-roster adapter, requiring real-client confirmation. A scoped read-only HUD currency adapter now exists, but its in-game numeric behavior remains unverified. Do not treat this build as a finished AI assistant.
+**Status: v1.0.1 / experimental.** The native UI and offline recommendation engine are implemented in source. Live neural inference, automatic inventory/enemy-item tracking and end-to-end game verification are NOT implemented. The game HUD now has an experimental read-only opponent-roster adapter, requiring real-client confirmation. A scoped read-only HUD currency adapter now exists, but its in-game numeric behavior remains unverified. Do not treat this build as a finished AI assistant.
 
 ## Implemented
+
+- **v1.0.1 Stability Hotfix:** unified context validation, safe default slot capacity, capacity-aware undo, rechecked automatic HUD sources, cached recommendation/route calculations and atomic validated JSON catalog updates. See [Stability Hotfix](docs/STABILITY_HOTFIX.md).
 
 - In-game HUD panel that can open with the in-game shop or the backslash key.
 - Read-only current-souls probe from the game's named HUD label, requiring two matching samples; manual/unknown fallback and evidence status.
@@ -119,6 +121,7 @@ Valve has not guaranteed that a third-party HUD which gives competitive advice i
 | tools/sync-matchups.cjs | Optional offline historical item-versus-enemy-hero snapshot |
 | src/panorama/ | In-game widget and native CSS |
 | tools/sync-data.cjs | API metadata import |
+| tools/catalog.cjs | Shared catalog validation and atomic JSON snapshots |
 | tools/build.cjs | Native HUD resource compilation, VPK install/uninstall |
 | tools/common.js, s2res.js, vpk.js | Apache-2.0 build helpers, attributed below |
 | test/ | Unit tests |

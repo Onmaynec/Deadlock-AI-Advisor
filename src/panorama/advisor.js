@@ -30,6 +30,7 @@
     pickerOpen: false, pickerPage: 0, lastPurchase: null,
     last:'', shopOpen:false, debug:false
   };
+  var decisionCache=null;
   var widget, hero, budget, status, threatRow, resultList, evidenceLabel, debugLabel, modeButton;
   var roster, rosterPicker, plannerStatus, slotButton, inventoryRow;
   var recentPurchases, enemyItemsRow, purchaseFeedHeader, searchBox, searchResults;
@@ -97,6 +98,7 @@
     healthMonitor.reset();
     model.evidence = null;
     model.last = '';
+    decisionCache=null;
   }
   function detectGameHero() {
     var shop = find('CitadelHudHeroShop');
@@ -163,9 +165,10 @@
     else {model.pinned = true;setShown(true);}
   }
   function activeEnemyIds() {
-    if (model.rosterMode === 'manual') return model.enemyHeroIds.slice();
-    var evidence = model.rosterEvidence;
-    return evidence && Array.isArray(evidence.ids) ? evidence.ids.slice() : [];
+    var evidence=model.rosterEvidence, own=currentHero();
+    var raw=model.rosterMode==='manual'?model.enemyHeroIds:
+      (evidence&&evidence.status==='live'?evidence.ids:[]);
+    return DAA.context(DAA_CATALOG,{heroId:own&&own.id,enemyHeroIds:raw}).enemyHeroIds;
   }
   function enemySource() {
     if (model.rosterMode === 'manual') return 'вручную';
@@ -194,8 +197,8 @@
   function budgetState() {
     var e = model.evidence || tracker.current(model.seconds);
     if (model.soulsMode === 'manual')
-      return {value:model.manualSouls, status:'manual', source:'Вручную', ageSeconds:null};
-    return {value:e.value, status:e.status, source:e.source, ageSeconds:e.ageSeconds};
+      return {value:DAA.budget(model.manualSouls), status:'manual', source:'Вручную', ageSeconds:null};
+    return {value:e.status==='live'?DAA.budget(e.value):null, status:e.status, source:e.source, ageSeconds:e.ageSeconds};
   }
   function editSouls(delta) {
     var amount = budgetState().value;
@@ -209,7 +212,14 @@
       model.manualSouls = budgetState().value;
       model.soulsMode = 'manual';
     } else {
-      model.soulsMode = 'auto';
+      var current=tracker.current(model.seconds);
+      var probe=DAA_TELEMETRY.probe(hud);
+      if(current.status!=='live'||probe.value!==current.value) {
+        tracker.reset();
+        model.evidence=tracker.current(model.seconds);
+      } else model.evidence=current;
+      model.manualSouls=null;
+      model.soulsMode='auto';
     }
     render();
   }
@@ -258,21 +268,26 @@
       enemyItemIds:model.enemyItemIds, sessionEpoch:model.sessionEpoch,
       strategy:model.strategy
     };
-    var plan = DAA.plan(DAA_CATALOG,snapshot,6);
-    // No neural provider is connected in v0.4: always use the validated
-    // offline plan. Future model replies must pass DAA_INFERENCE.validate.
-    var decision = DAA_INFERENCE.fallback(DAA_CATALOG,snapshot,'no-model',plan);
-    var options = model.strategy === 'balanced' ? decision.items :
-      DAA_STRATEGY.rank(DAA_CATALOG,snapshot,model.strategy,6);
-    var profile=DAA_STRATEGY.profile(model.strategy);
-    var audit=DAA_STRATEGY.audit(DAA_CATALOG,snapshot);
+    snapshot=DAA.context(DAA_CATALOG,snapshot);
+    var key=DAA_INFERENCE.contextSignature(snapshot);
+    if(!decisionCache || decisionCache.key!==key) {
+      var computed=DAA.plan(DAA_CATALOG,snapshot,80);
+      decisionCache={key:key,plan:computed,options:model.strategy==='balanced'?
+        computed.items.slice(0,6):DAA_STRATEGY.rank(DAA_CATALOG,snapshot,model.strategy,6,computed.items),
+        audit:DAA_STRATEGY.audit(DAA_CATALOG,snapshot),comparison:null,route:null};
+    }
+    var plan=decisionCache.plan,options=decisionCache.options;
+    var profile=DAA_STRATEGY.profile(model.strategy),audit=decisionCache.audit;
     text(labelOfButton(strategyButton),'Профиль: '+profile.name);
     text(strategyEvidence,'Локальный профиль (без LLM): '+profile.description+
       ' · герой: '+(audit.heroKnown ? 'из каталога':'не подтверждён')+
       ' · статистика врагов: '+audit.matchupsCovered+'/'+audit.enemyCount);
     displayComparison(snapshot);
-    if (model.showRoute) displayRoute(DAA_ROUTE.run(DAA_CATALOG,snapshot,3,
-      function(cat,s,limit){return DAA_STRATEGY.rank(cat,s,model.strategy,limit);}));
+    if (model.showRoute) {
+      if(!decisionCache.route)decisionCache.route=DAA_ROUTE.run(DAA_CATALOG,snapshot,3,
+        function(cat,s,limit){return DAA_STRATEGY.rank(cat,s,model.strategy,limit);});
+      displayRoute(decisionCache.route);
+    }
     else text(routeStatus,'');
     text(labelOfButton(slotButton), 'Слоты ' + plan.usedSlots + '/' + plan.slotLimit);
     text(plannerStatus, 'План: ' + model.planPins.length + ' закреплено · ' +
@@ -328,7 +343,8 @@
     comparisonPanel.SetHasClass('DAACompareOpen',model.comparisonOpen);
     clear(comparisonPanel);
     if(!model.comparisonOpen)return;
-    var comparison=DAA_STRATEGY.compare(DAA_CATALOG,snapshot);
+    if(!decisionCache.comparison)decisionCache.comparison=DAA_STRATEGY.compare(DAA_CATALOG,snapshot,decisionCache.plan.items);
+    var comparison=decisionCache.comparison;
     comparison.profiles.forEach(function(p) {
       var row=el('Panel',comparisonPanel,'DAACompareRow');
       row.SetHasClass('DAACompareSelected',p.id===model.strategy);
@@ -354,6 +370,10 @@
     clear(routeList);
     if (route.status === 'unknown-budget') {
       text(routeStatus,'Сейчас нельзя рассчитать закупку: баланс неизвестен. Введите души вручную или дождитесь HUD.');
+      return;
+    }
+    if(route.status==='invalid-inventory') {
+      text(routeStatus,'Инвентарь превышает вместимость. Удалите лишние отметки.');
       return;
     }
     text(routeStatus,'Маршрут ('+DAA_STRATEGY.profile(model.strategy).name+') на текущие ' + route.balance +
@@ -403,10 +423,17 @@
     render();
   }
   function undoOwned() {
-    var result=DAA_INVENTORY.undo(DAA_CATALOG,model.inventoryHistory,model.owned);
-    if(!result.ok)return;
+    var result=DAA_INVENTORY.undo(DAA_CATALOG,model.inventoryHistory,model.owned,model.slots);
+    if(!result.ok) {
+      if(result.error==='full-inventory') {
+        model.inventoryNotice='Отмена невозможна: прежний инвентарь не помещается в текущие слоты.';
+        render();
+      }
+      return;
+    }
     model.owned=result.owned;
     model.inventoryHistory=result.history;
+    model.planPins=model.planPins.filter(function(id){return model.owned.indexOf(id)<0;});
     model.lastPurchase=null;
     model.inventoryNotice='Последнее изменение ручного инвентаря отменено.';
     render();
@@ -485,6 +512,12 @@
       });
     if (model.rosterMode === 'manual')
       button(controls,'Вернуть автосостав','DAAButton',function() {
+        var current=rosterTracker.current(model.seconds),actual=DAA_ROSTER.probe(hud,heroes);
+        if(current.status!=='live'||!actual.ids||
+            actual.ids.slice().sort().join(',')!==current.ids.slice().sort().join(',')) {
+          rosterTracker.reset();model.rosterEvidence=rosterTracker.current(model.seconds);
+        } else model.rosterEvidence=current;
+        model.enemyHeroIds=[];
         model.rosterMode = 'auto';
         model.pickerOpen = false;
         render();
@@ -719,12 +752,16 @@
     widget=$.CreatePanel('Panel',hud,'DeadlockAIAdvisorRoot');
     widget.AddClass('DAAWindow');
     var head=el('Panel',widget,'DAAHeader');
-    el('Label',head,'DAATitle','DEADLOCK  /  BUILD ADVISOR  1.0');
+    el('Label',head,'DAATitle','DEADLOCK  /  BUILD ADVISOR  '+DAA_SETTINGS.version);
     button(head,'×','DAAClose',function(){model.pinned=false;setShown(false);});
     hero=el('Label',widget,'DAAHero','');
     var controls=el('Panel',widget,'DAARow');
     button(controls,'Другой герой','DAAButton',stepHero);
-    button(controls,'Авто-герой','DAAButton',function() {model.manualHero='';render();});
+    button(controls,'Авто-герой','DAAButton',function() {
+      var previous=currentHero(),next=detectGameHero();
+      if(model.manualHero && (!previous||String(previous.id)!==next))resetAnnotations();
+      model.heroId=next;model.heroLostAt=-1;model.manualHero='';render();
+    });
     budget=el('Label',widget,'DAABudget','');
     var moneyRow=el('Panel',widget,'DAARow');
     modeButton=button(moneyRow,'Перейти на ручной','DAAButton',toggleSoulsMode);
@@ -757,7 +794,9 @@
     threatRow=el('Panel',widget,'DAAThreats');
     var plannerTools=el('Panel',widget,'DAARow');
     slotButton=button(plannerTools,'Слоты 0/9','DAAButton',function() {
-      model.slots = model.slots===12 ? 9 : model.slots+1;
+      var next=model.slots===12?9:model.slots+1;
+      if(model.owned.length>next)model.inventoryNotice='Нельзя уменьшить вместимость ниже числа отмеченных предметов.';
+      else {model.slots=next;model.inventoryNotice='';}
       render();
     });
     button(plannerTools,'Отменить покупку','DAAButton',undoOwned);
@@ -879,6 +918,6 @@
     try {$.RegisterKeyBind(hud,DAA_SETTINGS.hotkey||'key_backslash',toggle);}
     catch(e2) {$.Msg('[DAA] keybind unavailable: '+e2);}
   }
-  $.Msg('[DAA] Panorama v1.0.0 loaded; portable build blueprint codes and offline advisor active');
+  $.Msg('[DAA] Panorama v'+DAA_SETTINGS.version+' loaded; portable build blueprint codes and offline advisor active');
   $.Schedule(0.5,update);
 })();

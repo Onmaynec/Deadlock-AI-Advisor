@@ -22,7 +22,7 @@ function workspace(fn) {
     ]);
     fs.writeFileSync(path.join(citadel,'gameinfo.gi'),'SearchPaths\n{\nGame citadel/addons\nGame citadel\nGame core\n}\n');
     fs.writeFileSync(path.join(root,'generated','catalog.json'),JSON.stringify({
-      generatedAt:new Date().toISOString(),heroes:[{id:1}],items:Array.from({length:24},(_,i)=>({id:i+1}))
+      generatedAt:new Date().toISOString(),heroes:[{id:1,name:'Hero'}],items:Array.from({length:24},(_,i)=>({id:i+1,name:'Item '+i,slot:'weapon',cost:800,shopable:true}))
     }));
     return fn({root,game,citadel,cache,out,config:{pakNumber:88}});
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
@@ -37,6 +37,7 @@ test('game resources and fresh catalog inspected read-only',()=>workspace(args=>
   const before=fs.readFileSync(path.join(args.citadel,'gameinfo.gi'),'utf8');
   const report=inspect(Object.assign({gamePath:args.game},args));
   assert.equal(report.healthy,true);
+  assert.equal(report.version,require('../package.json').version);
   assert.ok(codes(report).includes('stock-vpk-index'));
   assert.ok(codes(report).includes('catalog-valid'));
   assert.ok(codes(report).includes('not-installed'));
@@ -93,6 +94,7 @@ test('v0.7 doctor cross-checks manifest and source VPK digest',()=>workspace(arg
   fs.writeFileSync(m,JSON.stringify(manifest));
   const before=inspect(Object.assign({gamePath:args.game},args));
   assert.ok(codes(before).includes('build-manifest-valid'));
+  assert.ok(codes(before).includes('build-version-mismatch'));
   fs.appendFileSync(file,'CORRUPTED');
   const after=inspect(Object.assign({gamePath:args.game},args));
   assert.equal(after.healthy,false);
@@ -113,4 +115,13 @@ test('v0.7 doctor warns if installed files target older stock VPK',()=>workspace
   const result=inspect(Object.assign({gamePath:args.game},args));
   assert.ok(codes(result).includes('installed-stock-changed'));
   assert.ok(codes(result).includes('installed-hash-ok'));
+}));
+
+test('doctor rejects duplicate catalog IDs',()=>workspace(args=>{
+  const file=path.join(args.root,'generated','catalog.json');
+  const cat=JSON.parse(fs.readFileSync(file,'utf8'));cat.items.push(cat.items[0]);
+  fs.writeFileSync(file,JSON.stringify(cat));
+  const report=inspect({...args,gamePath:args.game});
+  assert.equal(report.healthy,false);
+  assert.ok(codes(report).includes('catalog-invalid'));
 }));

@@ -5,22 +5,7 @@
  */
 var DAA_ROUTE = (function () {
   'use strict';
-  var MAX_BALANCE = 99999999;
-  function budget(s) {
-    if (!s || s.souls === null || s.souls === undefined || s.souls === '' ||
-      typeof s.souls === 'boolean' || !isFinite(Number(s.souls)) ||
-      Number(s.souls) < 0 || Number(s.souls) > MAX_BALANCE) return null;
-    return Math.floor(Number(s.souls));
-  }
-  function itemSet(catalog, ids) {
-    var known = {}, result = [], seen = {};
-    (DAA.normalise(catalog) || []).forEach(function (it) { known[it.id] = true; });
-    (Array.isArray(ids) ? ids : []).forEach(function (id) {
-      id = String(id);
-      if (known[id] && !seen[id]) {result.push(id);seen[id] = true;}
-    });
-    return result;
-  }
+  function budget(s) { return DAA.budget(s && s.souls); }
   function withOwned(state, owned, balance) {
     var result = {}, key;
     for (key in state) if (Object.prototype.hasOwnProperty.call(state, key))
@@ -53,14 +38,15 @@ var DAA_ROUTE = (function () {
     // The optional ranker is trusted local code (the offline strategy engine),
     // never a network or model response. Route invariants still validate slots and money.
     var choose=typeof ranker==='function'?ranker:DAA.recommend;
-    var state = input || {};
+    var state = DAA.context(catalog,input);
     var souls = budget(state);
-    var owned = itemSet(catalog, state.owned);
-    var cap = Math.max(9, Math.min(12, DAA.money(state.slots == null ? 9 : state.slots)));
+    var owned = state.owned;
+    var cap = state.slots;
     var result = {status:souls === null ? 'unknown-budget' : 'ready',source:'local-rules',
       balance:souls, steps:[],spent:0,remaining:souls,
       slotLimit:cap,ownedCount:owned.length,saveFor:null,explored:0};
     if (souls === null) return result;
+    if (owned.length>cap) {result.status='invalid-inventory';return result;}
 
     var all = choose(catalog, withOwned(state, owned, souls), 80);
     result.saveFor = savingTarget(all, souls);
