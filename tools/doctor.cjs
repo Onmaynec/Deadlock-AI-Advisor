@@ -6,11 +6,14 @@ const crypto = require('node:crypto');
 const {version}=require('../package.json');
 const {readCatalog}=require('./catalog.cjs');
 const {ROOT,CACHE,OUT,findGamePath,readVpkIndex} = require('./common');
+const {stockIdentity,conflicts}=require('./native-compat.cjs');
+const {chooseScriptTemplate}=require('./build.cjs');
 function hash(file) {return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
 function inspect(args={}) {
   const root=args.root||ROOT, cache=args.cache||CACHE, out=args.out||OUT;
   const cfg=args.config||{};
   const results=[];
+  let identity=null,manifest=null,installedVerified=false;
   const add=(level,code,message)=>results.push({level,code,message});
   const pak=Number(cfg.pakNumber==null?88:cfg.pakNumber);
   if(!Number.isInteger(pak)||pak<1||pak>99) {
@@ -43,9 +46,23 @@ function inspect(args={}) {
       });
       if(!Array.from(idx).some(k=>/^panorama\/scripts\/.+\.v(ts|js)_c$/.test(k)))
         add('error','script-template-missing','Не найден совместимый шаблон Panorama-скрипта');
-      else add('ok','stock-vpk-index','Стандартные ресурсы Panorama обнаружены');
+      else {
+        add('ok','stock-vpk-index','Стандартные ресурсы Panorama обнаружены');
+        try {
+          identity=stockIdentity(game,chooseScriptTemplate(stock,idx).source);
+          add('ok','stock-fingerprint','Хеши ресурсов Panorama проверены');
+          if(identity.buildId===null)add('warn','steam-build-unknown','Steam build ID недоступен; используется отпечаток ресурсов');
+          else add('ok','steam-build-known','Steam build ID: '+identity.buildId);
+        } catch(e){add('error','stock-format-incompatible','Формат исходных ресурсов Panorama не подтверждён');}
+      }
     } catch(e){add('error','invalid-stock-vpk','Базовый VPK невозможно прочитать: '+e.message);}
   }
+  try {
+    for(const problem of conflicts(game,target))
+      add('error',problem.kind,'Потенциальный конфликт HUD: '+problem.name);
+  }catch(e){add('error','addon-scan-failed','Не удалось проверить другие дополнения');}
+  if(fs.existsSync(path.join(cache,'install-transaction.json'))||fs.existsSync(target+'.daa-next')||fs.existsSync(target+'.daa-previous'))
+    add('error','install-recovery-pending','Прерванная установка: npm run recover-mod');
   if(!fs.existsSync(gi)) add('error','gameinfo-missing','Не найден gameinfo.gi');
   else {
     const source=fs.readFileSync(gi,'utf8');
@@ -71,7 +88,11 @@ function inspect(args={}) {
     if(!fs.existsSync(manifestFile))add('warn','manifest-missing','Нет build_manifest.json: сборка старой версии');
     else {
       try {
-        const manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+        manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+        if(manifest.gameIdentity&&identity&&manifest.gameIdentity.fingerprint!==identity.fingerprint)
+          add('warn','build-fingerprint-changed','Изменился отпечаток сборки Deadlock; требуется пересборка');
+        if(manifest.hudSource&&manifest.hudSource!=='local-stock-data')
+          add('warn','hud-source-unverified','Соответствие исходной разметки текущему клиенту не подтверждено');
         if(manifest.toolVersion!==version)
           add('warn','build-version-mismatch','VPK собран другой версией инструмента; рекомендуется пересборка');
         if(manifest.catalogSha256&&fs.existsSync(catalogFile)&&manifest.catalogSha256!==hash(catalogFile))
@@ -109,7 +130,9 @@ function inspect(args={}) {
       add('error','slot-not-owned','Слот VPK занят, но не принадлежит этой установке: не перезаписывай');
     else if(typeof record.sha256!=='string'||hash(target)!==record.sha256)
       add('error','installed-hash-mismatch','VPK изменён после установки; автоматическое удаление небезопасно');
-    else add('ok','installed-hash-ok','Установленный VPK совпадает с контролем целостности');
+    else {installedVerified=true;add('ok','installed-hash-ok','Установленный VPK совпадает с контролем целостности');}
+    if(record&&record.gameIdentity&&identity&&record.gameIdentity.fingerprint!==identity.fingerprint)
+      add('warn','installed-fingerprint-changed','Мод установлен для другого отпечатка игровых ресурсов');
     if(record && record.version!==undefined && record.version!==version)
       add('warn','installed-version-mismatch','Установлена предыдущая версия мода; рекомендуется обновление');
     if(record && record.sourceVpkSha256 && fs.existsSync(stock) &&
@@ -127,13 +150,21 @@ function inspect(args={}) {
       add('warn','game-newer-than-mod','Файлы игры обновлены после установки мода; пересобери VPK');
   }
   return {healthy:!results.some(x=>x.level==='error'),gameFound:true,
-    checks:results,version};
+    checks:results,version,gameIdentity:identity,installedVerified,clientValidation:'not-tested'};
+}
+function shareReport(report) {
+  const identity=report.gameIdentity;
+  return {schemaVersion:1,version,healthy:report.healthy===true,gameFound:report.gameFound===true,
+    buildId:identity&&identity.buildId||null,gameFingerprint:identity&&identity.fingerprint||null,
+    installedVerified:report.installedVerified===true,clientValidation:'not-tested',
+    checks:report.checks.map(c=>({level:c.level,code:c.code}))};
 }
 function main() {
   const configPath=path.join(ROOT,'config.json');
   const cfg=fs.existsSync(configPath)?JSON.parse(fs.readFileSync(configPath,'utf8')):{};
   const report=inspect({config:cfg});
-  if(process.argv.includes('--json')) console.log(JSON.stringify(report,null,2));
+  if(process.argv.includes('--share'))console.log(JSON.stringify(shareReport(report),null,2));
+  else if(process.argv.includes('--json')) console.log(JSON.stringify(report,null,2));
   else {
     console.log('Deadlock AI Advisor v'+version+' — проверка установки (без изменений файлов)');
     report.checks.forEach(c=>console.log('['+c.level.toUpperCase()+'] '+c.message));
@@ -145,4 +176,4 @@ function main() {
 if(require.main===module) {
   try{main();}catch(e){console.error('Doctor failed:',e.message);process.exitCode=1;}
 }
-module.exports={inspect};
+module.exports={inspect,shareReport};

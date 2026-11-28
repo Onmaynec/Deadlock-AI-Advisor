@@ -4,14 +4,18 @@
 const zlib = require('zlib');
 
 function readBlocks(buf) {
-  const typeVersion = buf.readUInt16LE(6);
-  const count = buf.readUInt32LE(12);
-  const blocks = {};
-  for (let i = 0; i < count; i++) {
-    const o = 16 + i * 12;
-    const type = buf.toString('latin1', o, o + 4);
-    const off = o + 4 + buf.readUInt32LE(o + 4);
-    blocks[type] = buf.subarray(off, off + buf.readUInt32LE(o + 8));
+  if(!Buffer.isBuffer(buf)||buf.length<16)throw new Error('Truncated Source 2 resource header');
+  const typeVersion=buf.readUInt16LE(6);
+  const count=buf.readUInt32LE(12);
+  const tableEnd=16+count*12;
+  if(count>1024||tableEnd>buf.length)throw new Error('Invalid Source 2 block table');
+  const blocks={};
+  for(let i=0;i<count;i++) {
+    const o=16+i*12,type=buf.toString('latin1',o,o+4),
+      off=o+4+buf.readUInt32LE(o+4),size=buf.readUInt32LE(o+8);
+    if(!/^[A-Z0-9]{4}$/.test(type)||Object.hasOwn(blocks,type)||off<tableEnd||off+size>buf.length)
+      throw new Error('Invalid Source 2 resource block');
+    blocks[type]=buf.subarray(off,off+size);
   }
   return { typeVersion, blocks };
 }

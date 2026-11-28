@@ -9,6 +9,8 @@ const {compileJs,compileCss,compileXml,readBlocks} = require('./s2res');
 const {writeVpk} = require('./vpk');
 const {version}=require('../package.json');
 const {readCatalog,catalogScript}=require('./catalog.cjs');
+const {stockIdentity,conflicts}=require('./native-compat.cjs');
+const {regular,patchGameinfo:patchInfo,recover,transact}=require('./install-recovery.cjs');
 const STOCK_HUD_URL =
   'https://raw.githubusercontent.com/SteamTracking/GameTracking-Deadlock/master/game/citadel/pak01_dir/panorama/layout/hud.xml';
 const CONFIG_PATH=path.join(ROOT,'config.json');
@@ -17,12 +19,12 @@ const SCRIPT_SOURCES=[
   'src/advisor-core.js','src/telemetry.js','src/roster-telemetry.js',
   'src/purchase-feed.js','src/enemy-item-evidence.js','src/inference-guard.js',
   'src/purchase-route.js','src/strategy-engine.js','src/build-blueprint.js',
-  'src/inventory-state.js','src/hud-health.js',
+  'src/inventory-state.js','src/hud-health.js','src/native-diagnostics.js',
   'src/panorama/advisor.js'
 ];
 function sha256(data){return crypto.createHash('sha256').update(data).digest('hex');}
 function config() {
-  const defaults={gamePath:'',pakNumber:88,autoShowShop:true,hotkey:'key_backslash'};
+  const defaults={gamePath:'',pakNumber:88,autoShowShop:true,hotkey:'key_backslash',stockHudPath:''};
   if(!fs.existsSync(CONFIG_PATH)) return defaults;
   const obj=JSON.parse(fs.readFileSync(CONFIG_PATH,'utf8'));
   const c=Object.assign({},defaults,obj);
@@ -30,6 +32,7 @@ function config() {
     throw new Error('pakNumber must be between 1 and 99');
   if(typeof c.hotkey!=='string'||!/^key_[a-z0-9_]{1,48}$/.test(c.hotkey))
     throw new Error('hotkey must use a key_* identifier');
+  if(typeof c.stockHudPath!=='string')throw new Error('stockHudPath must be a string');
   if(typeof c.autoShowShop!=='boolean')
     throw new Error('autoShowShop must be boolean');
   return c;
@@ -65,30 +68,7 @@ function readRecord(recordPath=RECORD_PATH) {
   if(!fs.existsSync(recordPath)) return null;
   return JSON.parse(fs.readFileSync(recordPath,'utf8'));
 }
-function patchGameinfo(game,cache=CACHE) {
-  const file=path.join(game,'game','citadel','gameinfo.gi');
-  const current=fs.readFileSync(file,'utf8');
-  if(/^\s*Game\s+citadel\/addons\s*$/m.test(current)){
-    if(!/^\s*Mod\s+citadel\s*$/m.test(current))
-      throw new Error('Unsafe gameinfo.gi: addons mounted without Mod citadel');
-    return false;
-  }
-  const match=/^([ \t]*)Game[ \t]+citadel[ \t]*\r?\n[ \t]*Game[ \t]+core[ \t]*$/m.exec(current);
-  if(!match) throw new Error('Unknown gameinfo.gi search paths; refusing to patch');
-  const eol=current.includes('\r\n')?'\r\n':'\n';
-  const paths=[['Game','citadel/addons'],['Mod','citadel'],['Write','citadel'],
-    ['Game','citadel'],['Mod','core'],['Write','core'],['Game','core']];
-  const replacement=paths.map(([k,v])=>match[1]+k.padEnd(20)+v).join(eol);
-  const updated=current.slice(0,match.index)+replacement+current.slice(match.index+match[0].length);
-  fs.mkdirSync(cache,{recursive:true});
-  const backup=path.join(cache,'gameinfo.gi.bak');
-  // Never silently replace the one unmodified original backup.
-  if(!fs.existsSync(backup)) fs.copyFileSync(file,backup);
-  const tmp=file+'.daa-writing';
-  try{fs.writeFileSync(tmp,updated);fs.renameSync(tmp,file);}
-  finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
-  return true;
-}
+function patchGameinfo(game,cache=CACHE) {return patchInfo(game,cache);}
 function validateResource(buffer,kind) {
   if(!Buffer.isBuffer(buffer)||buffer.length<32)throw new Error('Missing '+kind+' template');
   const info=readBlocks(buffer);
@@ -121,8 +101,26 @@ function verifyVpk(file,expected) {
   }
   return {files:expected.length,sha256:sha256(fs.readFileSync(file))};
 }
+function localHudSource(game) {
+  try {
+    const stock=path.join(game,'game','citadel','pak01_dir.vpk');
+    const data=readBlocks(extractVpkFile(stock,'panorama/layout/hud.vxml_c')).blocks.DATA;
+    if(!data||data.length<=6||data.readUInt16LE(4)!==0)return null;
+    const body=data.subarray(6);
+    if(require('node:zlib').crc32(body)!==data.readUInt32LE(0))return null;
+    const xml=body.toString('utf8');
+    if(!Buffer.from(xml).equals(body))return null;
+    injectHud(xml,'panorama/scripts/deadlock_ai_advisor.vts_c');
+    return xml;
+  }catch(e){return null;}
+}
 async function stockHud(game,options={}) {
   if(typeof options.stockHudText==='string')return options.stockHudText;
+  const local=localHudSource(game);if(local!==null)return local;
+  if(options.stockHudPath) {
+    if(fs.statSync(options.stockHudPath).size>2*1024*1024)throw new Error('Stock HUD source too large');
+    return fs.readFileSync(options.stockHudPath,'utf8');
+  }
   const cache=options.cache||CACHE;
   const cacheFile=path.join(cache,'stock_hud.xml');
   const infoFile=path.join(cache,'stock_hud_meta.json');
@@ -132,7 +130,7 @@ async function stockHud(game,options={}) {
     try{
       const info=JSON.parse(fs.readFileSync(infoFile,'utf8'));
       if(info.gameVpkSha256===signature&&
-        info.source===STOCK_HUD_URL&&info.xmlSha256===sha256(fs.readFileSync(cacheFile)))
+        info.source===STOCK_HUD_URL&&(!options.identity||info.gameFingerprint===options.identity.fingerprint)&&info.xmlSha256===sha256(fs.readFileSync(cacheFile)))
         return fs.readFileSync(cacheFile,'utf8');
     }catch(e){}
   }
@@ -148,16 +146,16 @@ async function stockHud(game,options={}) {
   fs.writeFileSync(tmp,xml);
   fs.renameSync(tmp,cacheFile);
   fs.writeFileSync(infoFile,JSON.stringify({
-    gameVpkSha256:signature,xmlSha256:sha256(Buffer.from(xml,'utf8')),
+    gameVpkSha256:signature,gameFingerprint:options.identity?options.identity.fingerprint:null,xmlSha256:sha256(Buffer.from(xml,'utf8')),
     source:STOCK_HUD_URL,downloadedAt:new Date().toISOString()
   },null,2));
   // Caching proves which local VPK was present at download time. It does NOT
   // prove SteamTracking's latest extracted HUD belongs to this exact build.
   return xml;
 }
-function scriptBundle(root,catalog,cfg) {
+function scriptBundle(root,catalog,cfg,identity=null) {
   return catalogScript(catalog)+'\nvar DAA_SETTINGS = '+JSON.stringify({
-    version:version,autoShowShop:cfg.autoShowShop,hotkey:cfg.hotkey})+';\n'+
+    version:version,gameFingerprint:identity?identity.fingerprint:null,bundleId:null,autoShowShop:cfg.autoShowShop,hotkey:cfg.hotkey})+';\n'+
     SCRIPT_SOURCES.map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n');
 }
 function validRecordTarget(record) {
@@ -168,67 +166,37 @@ function validRecordTarget(record) {
     path.basename(path.dirname(path.dirname(target))).toLowerCase()==='citadel' &&
     path.basename(path.dirname(path.dirname(path.dirname(target)))).toLowerCase()==='game';
 }
-function writeRecord(recordPath,record) {
-  fs.mkdirSync(path.dirname(recordPath),{recursive:true});
-  const tmp=recordPath+'.tmp';
-  try{fs.writeFileSync(tmp,JSON.stringify(record,null,2));fs.renameSync(tmp,recordPath);}
-  finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
-}
 function install(game,built,filenameValue,options={}) {
   const cache=options.cache||CACHE;
   const recordPath=options.recordPath||path.join(cache,'installed.json');
-  const target=path.join(game,'game','citadel','addons',filenameValue);
+  const target=path.resolve(game,'game','citadel','addons',filenameValue);
   const old=readRecord(recordPath);
   if(old&&!validRecordTarget(old))throw new Error('Unsafe installation record; refusing to alter files');
-  if(old&&old.target!==target&&fs.existsSync(old.target))
-    throw new Error('Another tracked installation exists; uninstall it before changing VPK slot');
-  if(fs.existsSync(target)&&!(old&&old.target===target&&old.sha256===sha256(fs.readFileSync(target))))
-    throw new Error('VPK slot occupied or modified. Change pakNumber; no files were overwritten');
-  const tmp=target+'.daa-next',backup=target+'.daa-previous';
-  if(fs.existsSync(tmp)||fs.existsSync(backup))
-    throw new Error('Interrupted prior install detected. Remove .daa-* files after inspection');
-  // Compiled file verified BEFORE patchGameinfo or any change to game directory.
-  verifyVpk(built,[
-    {path:'panorama/layout/hud.vxml_c',data:extractVpkFile(built,'panorama/layout/hud.vxml_c')},
-    {path:'panorama/styles/deadlock_ai_advisor.vcss_c',
-     data:extractVpkFile(built,'panorama/styles/deadlock_ai_advisor.vcss_c')},
-    {path:[...readVpkIndex(built)].find(x=>/^panorama\/scripts\/deadlock_ai_advisor\.v(ts|js)_c$/.test(x)),
-     data:extractVpkFile(built,[...readVpkIndex(built)].find(x=>/^panorama\/scripts\/deadlock_ai_advisor\.v(ts|js)_c$/.test(x)))}
-  ]);
-  fs.mkdirSync(path.dirname(target),{recursive:true});
-  let movedOld=false,newActive=false,completed=false;
-  try {
-    fs.copyFileSync(built,tmp);
-    const expected=sha256(fs.readFileSync(built));
-    if(sha256(fs.readFileSync(tmp))!==expected)throw new Error('Staged VPK hash mismatch');
-    // The source VPK and output are both validated, and staged bytes match.
-    // Modify gameinfo only after all non-mutating collision checks succeeded.
-    patchGameinfo(game,cache);
-    if(fs.existsSync(target)){fs.renameSync(target,backup);movedOld=true;}
-    fs.renameSync(tmp,target);newActive=true;
-    const installedHash=sha256(fs.readFileSync(target));
-    if(installedHash!==expected)throw new Error('Installed VPK hash mismatch');
-    writeRecord(recordPath,{target,sha256:installedHash,schemaVersion:1,version:version,
-      sourceVpkSha256:sha256(fs.readFileSync(path.join(game,'game','citadel','pak01_dir.vpk')))});
-    completed=true;
-    if(movedOld)fs.unlinkSync(backup);
-  } catch(e) {
-    if(!completed) {
-      if(newActive&&fs.existsSync(target))fs.unlinkSync(target);
-      if(movedOld&&fs.existsSync(backup))fs.renameSync(backup,target);
-    }
-    throw e;
-  } finally {
-    if(fs.existsSync(tmp))fs.unlinkSync(tmp);
-  }
-  return target;
+  const problems=conflicts(game,target);
+  if(problems.length)throw new Error('Conflicting or unreadable HUD addons: '+problems.map(x=>x.name).join(', '));
+  const index=readVpkIndex(built);
+  const script=[...index].find(x=>/^panorama\/scripts\/deadlock_ai_advisor\.v(ts|js)_c$/.test(x));
+  if(!script)throw new Error('Missing advisor script');
+  const resources=['panorama/layout/hud.vxml_c','panorama/styles/deadlock_ai_advisor.vcss_c',script];
+  verifyVpk(built,resources.map(p=>({path:p,data:extractVpkFile(built,p)})));
+  const stock=path.join(game,'game','citadel','pak01_dir.vpk');
+  const identity=stockIdentity(game,options.identity?
+    Object.keys(options.identity.resources).find(x=>x.startsWith('panorama/scripts/')):
+    chooseScriptTemplate(stock,readVpkIndex(stock)).source);
+  if(options.identity&&identity.fingerprint!==options.identity.fingerprint)
+    throw new Error('Game resources changed before installation; rebuild the mod');
+  if(options.expectedAddonHash&&sha256(fs.readFileSync(built))!==options.expectedAddonHash)
+    throw new Error('Built addon changed before installation');
+  return transact(game,built,filenameValue,cache,recordPath,identity,version);
 }
 function uninstall(options={}) {
   const recordPath=options.recordPath||RECORD_PATH;
+  if(fs.existsSync(path.join(path.dirname(recordPath),'install-transaction.json')))
+    throw new Error('Interrupted installation: run npm run recover-mod first');
   const rec=readRecord(recordPath);
   if(!rec)return null;
   if(!validRecordTarget(rec))throw new Error('Unsafe installation record target');
-  if(fs.existsSync(rec.target)) {
+  if(regular(rec.target)) {
     if(sha256(fs.readFileSync(rec.target))!==rec.sha256)
       throw new Error('Installed VPK has changed; refusing to delete it');
     fs.unlinkSync(rec.target);
@@ -247,19 +215,30 @@ async function build(options={}) {
   const snapshot=readCatalog(catalog);
   const idx=readVpkIndex(vpk);
   const compiled=chooseScriptTemplate(vpk,idx);
+  const identity=stockIdentity(game,compiled.source);
   const xmlTemplate=extractVpkFile(vpk,'panorama/layout/hud.vxml_c');
   const cssTemplate=extractVpkFile(vpk,'panorama/styles/hud.vcss_c');
   validateResource(xmlTemplate,'HUD layout');
   validateResource(cssTemplate,'HUD styles');
-  const markup=injectHud(await stockHud(game,options),compiled.path);
-  const script=scriptBundle(root,snapshot.catalog,cfg);
+  const localSource=options.stockHudText===undefined?localHudSource(game):null;
+  const sourceMarkup=await stockHud(game,{...options,identity,stockHudPath:cfg.stockHudPath});
+  const hudSource=options.stockHudText!==undefined?'fixture':
+    localSource!==null?'local-stock-data':cfg.stockHudPath?'user-provided-unverified':'SteamTracking latest (not build-matched)';
+  const markup=injectHud(sourceMarkup,compiled.path);
+  const rawScript=scriptBundle(root,snapshot.catalog,cfg,identity);
+  const css=fs.readFileSync(path.join(root,'src/panorama/advisor.css'),'utf8');
+  const bundleId=sha256(Buffer.from(JSON.stringify([rawScript,css,markup,identity.fingerprint])));
+  const script=rawScript.replace('"bundleId":null','"bundleId":"'+bundleId+'"');
+  new (require('node:vm').Script)(script,{filename:'deadlock_ai_advisor.js'});
+
   const files=[
     {path:'panorama/layout/hud.vxml_c',data:compileXml(markup,xmlTemplate)},
-    {path:'panorama/styles/deadlock_ai_advisor.vcss_c',data:compileCss(
-      fs.readFileSync(path.join(root,'src/panorama/advisor.css'),'utf8'),cssTemplate)},
+    {path:'panorama/styles/deadlock_ai_advisor.vcss_c',data:compileCss(css,cssTemplate)},
     {path:compiled.path,data:compileJs(script,compiled.template)}
   ];
   // Ensure fresh game metadata did not change while compiling.
+  if(stockIdentity(game,compiled.source).fingerprint!==identity.fingerprint)
+    throw new Error('Game resources changed during build; retry');
   const builtName=filename(cfg.pakNumber);
   fs.mkdirSync(out,{recursive:true});
   const result=path.join(out,builtName),tmp=result+'.daa-next';
@@ -270,8 +249,10 @@ async function build(options={}) {
     fs.renameSync(tmp,result);
   } finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
   const manifest={
-    schemaVersion:1,toolVersion:version,buildTime:new Date().toISOString(),
-    gameVpkSha256:sha256(fs.readFileSync(vpk)),
+    schemaVersion:2,toolVersion:version,buildTime:new Date().toISOString(),
+    gameVpkSha256:identity.stockSha256,gameIdentity:identity,
+    hudSource,bundleId,
+    sourceHudSha256:sha256(Buffer.from(sourceMarkup,'utf8')),clientValidated:false,
     stockHudSha256:sha256(Buffer.from(markup,'utf8')),
     catalogSha256:sha256(snapshot.bytes),
     scriptTemplate:compiled.source,addonFile:builtName,
@@ -285,12 +266,18 @@ async function build(options={}) {
     fs.renameSync(manifestTmp,manifestPath);
   } finally {if(fs.existsSync(manifestTmp))fs.unlinkSync(manifestTmp);}
   let installed=null;
-  if(options.install)installed=install(game,result,builtName,options);
+  if(options.install)installed=install(game,result,builtName,{...options,identity,expectedAddonHash:manifest.addonSha256});
   return {built:result,manifest:manifestPath,installed,scriptTemplate:compiled.source,
     verification:'VPK byte-for-byte round trip',files:files.length};
 }
 async function main() {
   const argv=new Set(process.argv.slice(2));
+  if(argv.has('--recover')) {
+    const cfg=config(),game=findGamePath(cfg);
+    if(!game)throw new Error('Deadlock not found; recovery requires the original game path');
+    const state=recover(game,filename(cfg.pakNumber),CACHE);
+    console.log(state?'Install recovery: '+state:'No pending installation.');return;
+  }
   if(argv.has('--uninstall')) {
     const removed=uninstall();
     console.log(removed?'Removed '+removed:'No tracked installation.');
@@ -303,4 +290,4 @@ async function main() {
 }
 if(require.main===module)main().catch(e=>{console.error('Build error:',e.message);process.exitCode=1;});
 module.exports={config,injectHud,patchGameinfo,stockHud,chooseScriptTemplate,
-  verifyVpk,validRecordTarget,install,uninstall,build,scriptBundle};
+  verifyVpk,validRecordTarget,install,uninstall,build,scriptBundle,localHudSource};
