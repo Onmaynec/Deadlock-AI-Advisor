@@ -2,9 +2,11 @@
 
 **Native Panorama HUD mod for Deadlock.** The player sees and controls the panel **inside the game**, not in an external window. The distributable is a Source 2 VPK: no DLL injection, process-memory reading or shop automation.
 
-**Status: v1.0.1 / experimental.** The native UI and offline recommendation engine are implemented in source. Live neural inference, automatic inventory/enemy-item tracking and end-to-end game verification are NOT implemented. The game HUD now has an experimental read-only opponent-roster adapter, requiring real-client confirmation. A scoped read-only HUD currency adapter now exists, but its in-game numeric behavior remains unverified. Do not treat this build as a finished AI assistant.
+**Status: v1.1.0 / experimental — real-client acceptance pending.** The native UI and offline recommendation engine are implemented in source. Live neural inference, automatic inventory/enemy-item tracking and end-to-end game verification are NOT implemented. The game HUD now has an experimental read-only opponent-roster adapter, requiring real-client confirmation. A scoped read-only HUD currency adapter now exists, but its in-game numeric behavior remains unverified. Do not treat this build as a finished AI assistant.
 
 ## Implemented
+
+- **v1.1.0 Native Client Validation:** Steam build ID (when available), fingerprint of actual stock Panorama resources, source provenance, matching bundle/installation evidence, anonymized HUD diagnostic export, conflict detection and transactional recovery. See [Native Client Validation (Windows, RU)](docs/NATIVE_CLIENT_VALIDATION.md). Automated tests still do **not** prove in-game compatibility.
 
 - **v1.0.1 Stability Hotfix:** unified context validation, safe default slot capacity, capacity-aware undo, rechecked automatic HUD sources, cached recommendation/route calculations and atomic validated JSON catalog updates. See [Stability Hotfix](docs/STABILITY_HOTFIX.md).
 
@@ -43,6 +45,8 @@
 - No additional window or companion app while playing.
 
 ## Build / install (Windows)
+
+Close Deadlock before installing, updating, recovering or removing the addon. Use only in a permitted test environment; this is not a claim of compatibility with game rules or anti-cheat. After a failed installation, run `npm run recover-mod` with the original configuration and game closed. To collect a path-free report use `npm run doctor -- --share`. For real-client acceptance follow the [Windows checklist](docs/NATIVE_CLIENT_VALIDATION.md).
 
 Requires **Node.js 22.2+**, Deadlock installed through Steam, Internet access for the first API snapshot and stock HUD download.
 

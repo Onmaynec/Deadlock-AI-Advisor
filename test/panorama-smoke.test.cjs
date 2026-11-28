@@ -61,12 +61,13 @@ test('real Panorama script creates a native panel and all controls without a bro
   purchaseItem.AddClass('recentModPurchaseName');purchaseItem.text='Healing Nova';
   const purchaseTime=new Panel('Label',purchase,'');
   purchaseTime.AddClass('recentTimePurchased');purchaseTime.text='12:35';
+  const messages=[];
   const $={
     GetContextPanel:()=>root,
     CreatePanel:(type,parent,id)=>new Panel(type,parent,id),
     RegisterKeyBind:(_panel,key,fn)=>{bindings[key]=fn;},
     Schedule:(_delay,fn)=>{scheduled.push(fn);},
-    Msg:()=>{}
+    Msg:msg=>messages.push(msg)
   };
   const context=vm.createContext({
     $, DAA_CATALOG:{
@@ -80,7 +81,7 @@ test('real Panorama script creates a native panel and all controls without a bro
         ...Array.from({length:10},(_,i)=>({id:10+i,name:'Fixture '+String(i).padStart(2,'0'),slot:'weapon',cost:600,shopable:true}))
       ]
     },
-    DAA_SETTINGS:{version:require('../package.json').version,autoShowShop:true,hotkey:'key_backslash'}
+    DAA_SETTINGS:{version:require('../package.json').version,gameFingerprint:'a'.repeat(64),autoShowShop:true,hotkey:'key_backslash'}
   });
   const core=fs.readFileSync(path.join(__dirname,'..','src','advisor-core.js'),'utf8');
   const telemetry=fs.readFileSync(path.join(__dirname,'..','src','telemetry.js'),'utf8');
@@ -93,13 +94,17 @@ test('real Panorama script creates a native panel and all controls without a bro
   const blueprint=fs.readFileSync(path.join(__dirname,'..','src','build-blueprint.js'),'utf8');
   const inventory=fs.readFileSync(path.join(__dirname,'..','src','inventory-state.js'),'utf8');
   const health=fs.readFileSync(path.join(__dirname,'..','src','hud-health.js'),'utf8');
+  const native=fs.readFileSync(path.join(__dirname,'..','src','native-diagnostics.js'),'utf8');
   const hud=fs.readFileSync(path.join(__dirname,'..','src','panorama','advisor.js'),'utf8');
-  vm.runInContext(core+'\n'+telemetry+'\n'+roster+'\n'+feed+'\n'+evidence+'\n'+guard+'\n'+route+'\n'+strategy+'\n'+blueprint+'\n'+inventory+'\n'+health+'\n'+hud,context,{timeout:2000});
+  vm.runInContext(core+'\n'+telemetry+'\n'+roster+'\n'+feed+'\n'+evidence+'\n'+guard+'\n'+route+'\n'+strategy+'\n'+blueprint+'\n'+inventory+'\n'+health+'\n'+native+'\n'+hud,context,{timeout:2000});
+  const shopTrigger=new Panel('Panel',root,'AbilitiesContainer');
   const widget=root.FindChildTraverse('DeadlockAIAdvisorRoot');
   assert.ok(widget,'HUD widget exists');
   assert.equal(widget.BHasClass('DAAOpen'),false);
   scheduled.shift()(); // gold observation 1
   scheduled.shift()(); // gold observation 2
+  shopTrigger.AddClass('gShopOpen');scheduled.shift()();assert.equal(widget.BHasClass('DAAOpen'),true);
+  shopTrigger.SetHasClass('gShopOpen',false);scheduled.shift()();assert.equal(widget.BHasClass('DAAOpen'),false);
   bindings.key_backslash();
   assert.ok(descendants(root).some(p=>p.type==='Label' &&
     p.text.includes('Враги: TestEnemy') && p.text.includes('HUD')));
@@ -270,5 +275,13 @@ test('real Panorama script creates a native panel and all controls without a bro
   press('Другой герой');
   press('+500');
   press('Авто-герой');
+  press('Отчёт совместимости');
+  const reportText=descendants(widget).find(p=>p.BHasClass('DAANativeReport')).text;
+  const report=JSON.parse(reportText);
+  assert.equal(report.gameFingerprint,'a'.repeat(64));
+  assert.ok(report.observations.hotkeyInvoked>0&&report.observations.shopOpened>0&&report.observations.shopClosed>0);
+  assert.ok(report.observations.blueprintValidated>0&&report.observations.blueprintApplied>0);
+  assert.ok(messages.includes('[DAA_DIAG] '+reportText));
+  assert.ok(!reportText.includes('TestHero')&&!reportText.includes('TestEnemy')&&!reportText.includes('DAA1:'));
   assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Души: ?')));
 });

@@ -5,6 +5,7 @@ const path=require('node:path');
 const os=require('node:os');
 const crypto=require('node:crypto');
 const {writeVpk}=require('../tools/vpk');
+const {writeResource}=require('../tools/s2res');
 const {inspect}=require('../tools/doctor.cjs');
 function workspace(fn) {
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'daa-doctor-'));
@@ -14,7 +15,7 @@ function workspace(fn) {
       cache=path.join(root,'cache'),out=path.join(root,'out');
     for(const p of [citadel,path.join(citadel,'addons'),cache,out,
       path.join(root,'generated')]) fs.mkdirSync(p,{recursive:true});
-    const input=(v)=>Buffer.from(v);
+    const input=(v)=>writeResource(1,[['RED2',Buffer.from('metadata')],['DATA',Buffer.from(v)]]);
     writeVpk(path.join(citadel,'pak01_dir.vpk'),[
       {path:'panorama/layout/hud.vxml_c',data:input('hud')},
       {path:'panorama/styles/hud.vcss_c',data:input('css')},

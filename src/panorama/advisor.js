@@ -30,6 +30,7 @@
     pickerOpen: false, pickerPage: 0, lastPurchase: null,
     last:'', shopOpen:false, debug:false
   };
+  var nativeDiagnostics=DAA_NATIVE_DIAGNOSTICS.create(DAA_SETTINGS.version,DAA_SETTINGS.gameFingerprint,DAA_SETTINGS.bundleId);
   var decisionCache=null;
   var widget, hero, budget, status, threatRow, resultList, evidenceLabel, debugLabel, modeButton;
   var roster, rosterPicker, plannerStatus, slotButton, inventoryRow;
@@ -118,6 +119,7 @@
   function pollHero() {
     var next = detectGameHero();
     if (next) {
+      nativeDiagnostics.mark('heroObserved');
       var hadGap = model.heroLostAt >= 0 && model.seconds - model.heroLostAt >= 8;
       model.heroLostAt = -1;
       if ((model.heroId && next !== model.heroId) || hadGap) {
@@ -655,9 +657,11 @@
       model.blueprintMessage='Сначала создайте код сборки.';
     } else if(typeof $.CopyStringToClipboard==='function') {
       try {
+        nativeDiagnostics.mark('clipboardRequested');
         $.CopyStringToClipboard(code);
         model.blueprintMessage='Отправлен запрос на копирование. Можно также выделить код вручную.';
       } catch(e) {
+        nativeDiagnostics.mark('clipboardError');
         model.blueprintMessage='Автокопирование недоступно. Выделите код в поле и нажмите Ctrl+C.';
       }
     } else {
@@ -671,6 +675,7 @@
       model.blueprintPending=null;
       model.blueprintMessage='Код отклонён: '+result.error;
     } else {
+      nativeDiagnostics.mark('blueprintValidated');
       model.blueprintPending=result;
       var s=result.snapshot, heroName='без героя';
       var selected=s.heroId?heroById(s.heroId):null;
@@ -700,6 +705,7 @@
       model.blueprintMessage='Код больше не проходит проверку. Действия отменены.';
       render();return;
     }
+    nativeDiagnostics.mark('blueprintApplied');
     var s=checked.snapshot;
     // The user explicitly confirms replacing ALL local build annotations.
     // No HUD telemetry, game inventory or actual shop state is modified.
@@ -841,6 +847,7 @@
     blueprintEntry=el('TextEntry',blueprintPanel,'DAABlueprintInput');
     try{blueprintEntry.SetMaxChars(DAA_BLUEPRINT.maxLength);}catch(e){}
     blueprintEntry.SetPanelEvent('ontextentrychange',function(){
+      nativeDiagnostics.mark('textEntryChanged');
       model.blueprintPending=null;
       model.blueprintMessage='Код изменился. Нажмите «Проверить код» перед применением.';
       text(blueprintStatus,model.blueprintMessage);
@@ -877,20 +884,35 @@
       model.showSourceHealth=!model.showSourceHealth;render();
     });
     sourceHealthPanel=el('Panel',widget,'DAASourceHealth');
+    var reportTools=el('Panel',widget,'DAARow');
+    var reportPanel=el('Panel',widget,'DAABlueprintPanel');
+    el('Label',reportPanel,'DAAEvidence','Обезличенный отчёт: только счётчики проверок и статусы. Скопируйте строку через Ctrl+C.');
+    var reportEntry=el('TextEntry',reportPanel,'DAABlueprintInput DAANativeReport');
+    try{reportEntry.SetMaxChars(4096);}catch(e){}
+    button(reportTools,'Отчёт совместимости','DAAButton',function(){
+      var report=JSON.stringify(nativeDiagnostics.snapshot(healthMonitor.report(),typeof $.CopyStringToClipboard==='function'));
+      reportEntry.text=report;
+      reportPanel.SetHasClass('DAABlueprintOpen',true);
+      $.Msg('[DAA_DIAG] '+report);
+    });
+    button(reportPanel,'Закрыть отчёт','DAAButton',function(){reportPanel.SetHasClass('DAABlueprintOpen',false);});
     setShown(false);
   }
   function update() {
     model.seconds += 0.6;
     try {
       // One failing HUD adapter must not block the other read-only adapters.
-      try {pollHero();} catch(e) {$.Msg('[DAA] hero probe unavailable');}
+      try {pollHero();} catch(e) {nativeDiagnostics.mark('heroProbeError');$.Msg('[DAA] hero probe unavailable');}
       var samples = healthMonitor.sample(hud,model.seconds);
       model.evidence = samples.souls;
       model.rosterEvidence = samples.roster;
       model.purchaseEvidence = samples.purchases;
+      if(samples.souls.status==='live')nativeDiagnostics.mark('soulsObserved');
+      if(samples.roster.status==='live')nativeDiagnostics.mark('rosterObserved');
       var listener = find('AbilitiesContainer');
       var shop=has(listener,'gShopOpen')||has(hud,'gShopOpen');
       if(shop!==model.shopOpen) {
+        nativeDiagnostics.mark(shop?'shopOpened':'shopClosed');
         model.shopOpen=shop;
         if(!model.pinned) setShown(shop && DAA_SETTINGS.autoShowShop!==false);
       }
@@ -907,16 +929,19 @@
         if(stateKey!==model.last) {model.last=stateKey;render();}
       }
     } catch(e) {
-      $.Msg('[DAA] HUD read failed: ' + e);
+      nativeDiagnostics.mark('pollError');
+      $.Msg('[DAA] HUD read failed');
       // Safely ignore telemetry failures; do not read other game resources.
     }
     $.Schedule(0.6,update);
   }
   buildUi();
-  try {$.RegisterKeyBind('',DAA_SETTINGS.hotkey||'key_backslash',toggle);}
+  nativeDiagnostics.mark('uiCreated');
+  function onHotkey(){nativeDiagnostics.mark('hotkeyInvoked');toggle();}
+  try {$.RegisterKeyBind('',DAA_SETTINGS.hotkey||'key_backslash',onHotkey);nativeDiagnostics.mark('hotkeyRegistered');}
   catch(e) {
-    try {$.RegisterKeyBind(hud,DAA_SETTINGS.hotkey||'key_backslash',toggle);}
-    catch(e2) {$.Msg('[DAA] keybind unavailable: '+e2);}
+    try {$.RegisterKeyBind(hud,DAA_SETTINGS.hotkey||'key_backslash',onHotkey);nativeDiagnostics.mark('hotkeyRegistered');}
+    catch(e2) {$.Msg('[DAA] keybind unavailable');}
   }
   $.Msg('[DAA] Panorama v'+DAA_SETTINGS.version+' loaded; portable build blueprint codes and offline advisor active');
   $.Schedule(0.5,update);

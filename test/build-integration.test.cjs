@@ -75,7 +75,7 @@ test('end-to-end: own VPK can be installed, replaced and uninstalled by SHA-256'
   const record=JSON.parse(fs.readFileSync(path.join(a.cache,'installed.json'),'utf8'));
   assert.equal(record.target,installed);
   assert.equal(record.version,require('../package.json').version);
-  assert.equal(record.schemaVersion,1);
+  assert.equal(record.schemaVersion,2);
   assert.equal(record.sha256,crypto.createHash('sha256').update(fs.readFileSync(installed)).digest('hex'));
   const second=await build({...a,install:true});
   assert.equal(second.installed,first.installed);
@@ -138,4 +138,63 @@ test('build refuses a damaged or executable catalog before touching game files',
   await assert.rejects(()=>build({...a,install:true}),/JSON|Unexpected/);
   assert.equal(fs.readFileSync(a.gameinfo,'utf8'),original);
   assert.equal(fs.existsSync(path.join(a.citadel,'addons','pak88_dir.vpk')),false);
+}));
+
+test('v1.1 manifest binds the embedded HUD report to exact game resources and bundle',()=>fixture(async a=>{
+  const {binding}=require('../tools/validate-client.cjs');
+  const result=await build(a),manifest=JSON.parse(fs.readFileSync(result.manifest,'utf8'));
+  const bound=binding(a.game,a.out);
+  assert.equal(manifest.schemaVersion,2);
+  assert.equal(manifest.clientValidated,false);
+  assert.equal(bound.hudSource,'external-unverified');
+  assert.match(bound.gameFingerprint,/^[a-f0-9]{64}$/);
+  assert.match(bound.bundleId,/^[a-f0-9]{64}$/);
+  const js=readBlocks(extractVpkFile(result.built,'panorama/scripts/deadlock_ai_advisor.vts_c')).blocks.DATA.toString('utf8');
+  assert.ok(js.includes('"bundleId":"'+bound.bundleId+'"'));
+  assert.ok(js.includes('"gameFingerprint":"'+bound.gameFingerprint+'"'));
+  fs.appendFileSync(a.stock,'new patch');
+  assert.throws(()=>binding(a.game,a.out),/Game build changed/);
+}));
+test('detect competing HUD override before touching game files; allow unrelated assets',()=>fixture(async a=>{
+  const addons=path.join(a.citadel,'addons');
+  fs.mkdirSync(addons,{recursive:true});
+  const other=path.join(addons,'pak77_dir.vpk');
+  writeVpk(other,[{path:'panorama/layout/hud.vxml_c',data:fakeResource('xml')}]);
+  const before=fs.readFileSync(a.gameinfo);
+  await assert.rejects(()=>build({...a,install:true}),/Conflicting or unreadable HUD addons/);
+  assert.deepEqual(fs.readFileSync(a.gameinfo),before);
+  assert.equal(fs.existsSync(path.join(a.cache,'install-transaction.json')),false);
+  writeVpk(other,[{path:'materials/foo.vmat_c',data:Buffer.from('unrelated')}]);
+  const result=await build({...a,install:true});
+  assert.ok(fs.existsSync(result.installed));
+  assert.ok(fs.existsSync(other));
+}));
+test('a failed first install restores gameinfo and leaves no owned VPK or record',()=>fixture(async a=>{
+  const before=fs.readFileSync(a.gameinfo);
+  const original=fs.renameSync;
+  const target=path.join(a.citadel,'addons','pak88_dir.vpk');
+  fs.renameSync=function(from,to){
+    if(to===target&&from===target+'.daa-next')throw new Error('simulated Windows file lock');
+    return original.apply(this,arguments);
+  };
+  try{await assert.rejects(()=>build({...a,install:true}),/simulated Windows file lock/);}
+  finally{fs.renameSync=original;}
+  assert.deepEqual(fs.readFileSync(a.gameinfo),before);
+  for(const file of [target,target+'.daa-next',target+'.daa-previous',
+    path.join(a.cache,'installed.json'),path.join(a.cache,'install-transaction.json')])
+    assert.equal(fs.existsSync(file),false,file);
+}));
+test('a failed update restores the old VPK and tracking record',()=>fixture(async a=>{
+  const first=await build({...a,install:true}),target=first.installed;
+  const record=path.join(a.cache,'installed.json'),oldBytes=fs.readFileSync(target),oldRecord=fs.readFileSync(record);
+  const original=fs.renameSync;
+  fs.renameSync=function(from,to){
+    if(to===record)throw new Error('simulated record write failure');
+    return original.apply(this,arguments);
+  };
+  try{await assert.rejects(()=>build({...a,config:{...a.config,autoShowShop:false},install:true}),/simulated record write failure/);}
+  finally{fs.renameSync=original;}
+  assert.deepEqual(fs.readFileSync(target),oldBytes);
+  assert.deepEqual(fs.readFileSync(record),oldRecord);
+  assert.equal(fs.existsSync(path.join(a.cache,'install-transaction.json')),false);
 }));

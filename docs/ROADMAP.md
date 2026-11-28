@@ -189,10 +189,27 @@ See docs/BUILD_BLUEPRINTS.md.
 - [x] Save one authoritative JSON snapshot atomically; reject stale concurrent matchup writes
 - [x] Cache expensive calculations by normalized context; reuse baseline ranking across profiles
 - [x] Add regression, Panorama mock and full VPK fixture tests
-- [ ] Confirm Windows and Linux GitHub Actions checks for the release commit
+- [x] Confirm Windows and Linux GitHub Actions checks for the release commit (PR #13)
 - [ ] Validate the compiled VPK in a running Deadlock client
 
-See docs/STABILITY_HOTFIX.md. Next milestone: v1.1.0 — Native Client Validation.
+See docs/STABILITY_HOTFIX.md.
+
+## v1.1.0 — Native Client Validation (experimental; acceptance pending)
+
+- [x] Record Steam build ID when available, stock VPK and extracted resource fingerprints
+- [x] Prefer CRC-verified local HUD source; label external source as unverified
+- [x] Verify compiled bundle syntax and resource round-trip; bind manifests, installation and HUD diagnostics
+- [x] Detect overlapping HUD resources in other addons; refuse unreadable VPKs
+- [x] Journal installation changes, recover failed installs and updates, reject externally changed files
+- [x] Export opt-in anonymized HUD counters and source statuses; path-free doctor report
+- [x] Provide a version-bound manual acceptance checklist and evidence validator
+- [x] Regression tests for build identity, conflicts, interrupted transactions and evidence privacy
+- [ ] Launch the compiled VPK in the current actual Deadlock client, verify JS/CSS/layout and game rules
+- [ ] Verify hotkey, shop, hero, souls, opponent roster, TextEntry, clipboard and fallback behavior
+- [ ] Confirm Windows real-client rollback and record user-attested evidence for the exact installed game build
+- [ ] Independently validate live-client compatibility before removing experimental status
+
+See docs/NATIVE_CLIENT_VALIDATION.md. A user-attested report is evidence, not an independent game-client validation. The next functional milestone is v1.2.0 — Match Intelligence, gated on verified live sources.
 
 ## Next steps
 
