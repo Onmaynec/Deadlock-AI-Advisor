@@ -26,11 +26,11 @@ function fixture(run){
   ]);
   const gameinfo=path.join(citadel,'gameinfo.gi');
   fs.writeFileSync(gameinfo,'SearchPaths\n{\n    Game citadel\n    Game core\n}\n');
-  const catalog=path.join(generated,'catalog.js');
-  fs.writeFileSync(catalog,'var DAA_CATALOG = '+JSON.stringify({
+  const catalog=path.join(generated,'catalog.json');
+  fs.writeFileSync(catalog,JSON.stringify({
     heroes:[{id:1,name:'Test'}],
-    items:[{id:2,name:'Healbane',slot:'spirit',cost:800,shopable:true}]
-  })+';\n');
+    items:Array.from({length:24},(_,i)=>({id:i+2,name:'Item '+i,slot:'spirit',cost:800,shopable:true}))
+  }));
   const args={game,root:ROOT,out,cache,catalogPath:catalog,stockHudText:HUD,
     config:{gamePath:game,pakNumber:88,autoShowShop:true,hotkey:'key_backslash'}};
   return Promise.resolve().then(()=>run({...args,base,stock,citadel,gameinfo}))
@@ -41,7 +41,8 @@ test('end-to-end: native Panorama bundle compiles, packages, extracts unchanged'
   assert.equal(result.installed,null);
   assert.equal(result.files,3);
   const manifest=JSON.parse(fs.readFileSync(result.manifest,'utf8'));
-  assert.equal(manifest.toolVersion,'0.7.0');
+  assert.equal(manifest.toolVersion,require('../package.json').version);
+  assert.equal(manifest.catalogSha256,crypto.createHash('sha256').update(fs.readFileSync(a.catalogPath)).digest('hex'));
   assert.equal(manifest.fileCount,3);
   assert.equal(manifest.addonSha256,
     crypto.createHash('sha256').update(fs.readFileSync(result.built)).digest('hex'));
@@ -59,6 +60,7 @@ test('end-to-end: native Panorama bundle compiles, packages, extracts unchanged'
   assert.match(xml,/deadlock_ai_advisor\.vcss_c/);
   const js=readBlocks(extractVpkFile(result.built,'panorama/scripts/deadlock_ai_advisor.vts_c'))
     .blocks.DATA.toString('utf8');
+  assert.ok(js.includes('"version":"'+require('../package.json').version+'"'));
   for(const key of ['DAA_PURCHASES','DAA_TELEMETRY','DAA_ROSTER','DAA_ROUTE','DAA_BLUEPRINT','DAA_SETTINGS'])
     assert.ok(js.includes(key),'missing script section '+key);
   assert.equal(fs.existsSync(path.join(a.citadel,'addons','pak88_dir.vpk')),false);
@@ -72,6 +74,8 @@ test('end-to-end: own VPK can be installed, replaced and uninstalled by SHA-256'
   assert.ok(fs.existsSync(path.join(a.cache,'gameinfo.gi.bak')));
   const record=JSON.parse(fs.readFileSync(path.join(a.cache,'installed.json'),'utf8'));
   assert.equal(record.target,installed);
+  assert.equal(record.version,require('../package.json').version);
+  assert.equal(record.schemaVersion,1);
   assert.equal(record.sha256,crypto.createHash('sha256').update(fs.readFileSync(installed)).digest('hex'));
   const second=await build({...a,install:true});
   assert.equal(second.installed,first.installed);
@@ -126,4 +130,12 @@ test('uninstall will never follow a malicious installation record to another fil
   assert.equal(validRecordTarget({target:other}),false);
   assert.throws(()=>uninstall({recordPath:record}),/Unsafe/);
   assert.equal(fs.readFileSync(other,'utf8'),'do not delete');
+}));
+
+test('build refuses a damaged or executable catalog before touching game files',()=>fixture(async a=>{
+  const original=fs.readFileSync(a.gameinfo,'utf8');
+  fs.writeFileSync(a.catalogPath,'var DAA_CATALOG = {}; throw new Error("unexpected");');
+  await assert.rejects(()=>build({...a,install:true}),/JSON|Unexpected/);
+  assert.equal(fs.readFileSync(a.gameinfo,'utf8'),original);
+  assert.equal(fs.existsSync(path.join(a.citadel,'addons','pak88_dir.vpk')),false);
 }));

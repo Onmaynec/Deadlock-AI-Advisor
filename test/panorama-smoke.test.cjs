@@ -76,10 +76,11 @@ test('real Panorama script creates a native panel and all controls without a bro
         {id:1,name:'Healbane',slot:'spirit',cost:1200,shopable:true},
         {id:2,name:'Metal Skin',slot:'vitality',cost:3000,shopable:true,aliases:['Металлическая кожа']},
         {id:3,name:'Plain Gun',slot:'weapon',cost:1500,shopable:true},
-        {id:4,name:'Healing Nova',slot:'vitality',cost:900,shopable:true}
+        {id:4,name:'Healing Nova',slot:'vitality',cost:900,shopable:true},
+        ...Array.from({length:10},(_,i)=>({id:10+i,name:'Fixture '+String(i).padStart(2,'0'),slot:'weapon',cost:600,shopable:true}))
       ]
     },
-    DAA_SETTINGS:{autoShowShop:true,hotkey:'key_backslash'}
+    DAA_SETTINGS:{version:require('../package.json').version,autoShowShop:true,hotkey:'key_backslash'}
   });
   const core=fs.readFileSync(path.join(__dirname,'..','src','advisor-core.js'),'utf8');
   const telemetry=fs.readFileSync(path.join(__dirname,'..','src','telemetry.js'),'utf8');
@@ -109,9 +110,14 @@ test('real Panorama script creates a native panel and all controls without a bro
     assert.ok(button,'button missing: '+label);
     button.events.onactivate();
   }
+  let rankingCalls=0;
+  const planOrig=context.DAA.plan;
+  context.DAA.plan=(...args)=>{rankingCalls++;return planOrig(...args);};
   press('Последние покупки');
+  assert.equal(rankingCalls,0,'UI-only action must not recompute recommendation plan');
   assert.ok(descendants(widget).some(p=>p.type==='Label' && p.text.includes('Healing Nova')));
   press('Подтвердить у врага');
+  assert.equal(rankingCalls,1,'new threat invalidates cached recommendation plan');
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('У врагов (вручную): 1') && p.text.includes('healing')));
   press('Найти предмет');
@@ -128,7 +134,13 @@ test('real Panorama script creates a native panel and all controls without a bro
   assert.ok(descendants(widget).some(p=>p.type==='Label' && p.text==='Профиль: Выживание'));
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('профиль повышает приоритет vitality')));
+  let routeCalls=0;
+  const routeOrig=context.DAA_ROUTE.run;
+  context.DAA_ROUTE.run=(...args)=>{routeCalls++;return routeOrig(...args);};
   press('План на эти души');
+  assert.equal(routeCalls,1);
+  press('План на эти души');press('План на эти души');
+  assert.equal(routeCalls,1,'reopening route on unchanged context must use cache');
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('Маршрут (Выживание) на текущие 2400 душ')));
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
@@ -152,6 +164,14 @@ test('real Panorama script creates a native panel and all controls without a bro
   assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('2900')&&p.text.includes('[вручную]')));
   press('Вернуть авто');
   assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('2400')&&p.text.includes('[HUD]')));
+  press('Перейти на ручной');
+  goldLabel.text='3,100';
+  press('Вернуть авто');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Души: ?')));
+  scheduled.shift()();
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Души: ?')));
+  scheduled.shift()();
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('3100')&&p.text.includes('[HUD]')));
   press('Диагностика HUD');
   assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('золото есть')));
   enemyLabel.text = '{s:hero_name}'; // stale/unresolved HUD binding
@@ -170,6 +190,13 @@ test('real Panorama script creates a native panel and all controls without a bro
   press('Вернуть автосостав');
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('Враги: TestEnemy') && p.text.includes('HUD')));
+  press('Выбрать врагов');
+  press('Закрыть выбор');
+  enemyLabel.text='{s:hero_name}';
+  press('Вернуть автосостав');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Враги: HUD не определил состав')));
+  enemyLabel.text='TestEnemy';
+  scheduled.shift()();scheduled.shift()();
   press('Выбрать врагов');
   press('Закрыть выбор');
   press('В план');
@@ -226,4 +253,22 @@ test('real Panorama script creates a native panel and all controls without a bro
   assert.ok(descendants(widget).some(p=>p.type==='Label' && p.text==='Профиль: Выживание'));
   assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Враги: HUD не определил состав')));
   assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('СЛЕДУЮЩИЕ ПОКУПКИ')));
+  press('Слоты 0/9');press('Слоты 0/10');press('Слоты 0/11');
+  press('Найти мой предмет');
+  for(let i=0;i<10;i++){
+    mySearch.text='Fixture '+String(i).padStart(2,'0');
+    mySearch.events.ontextentrychange();
+    press('Куплен: '+mySearch.text);
+  }
+  press('Слоты 10/12');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Нельзя уменьшить вместимость')));
+  press('− Fixture 09');press('Слоты 9/12');
+  press('Отменить покупку');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Отмена невозможна')));
+  press('Слоты 9/9');press('Отменить покупку');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text==='Слоты 10/10'));
+  press('Другой герой');
+  press('+500');
+  press('Авто-герой');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Души: ?')));
 });

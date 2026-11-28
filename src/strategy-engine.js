@@ -17,12 +17,7 @@ var DAA_STRATEGY = (function() {
       if(PROFILES[i].id===key)return PROFILES[i];
     return PROFILES[0];
   }
-  function knownSouls(value) {
-    if(value==null||value===''||typeof value==='boolean'||
-      !isFinite(Number(value))||Number(value)<0||Number(value)>99999999)
-      return null;
-    return Math.floor(Number(value));
-  }
+  function knownSouls(value) { return DAA.budget(value); }
   function boost(row,mode,state) {
     var notes=[],delta=0, budget=knownSouls(state.souls);
     if(mode==='survival') {
@@ -47,9 +42,9 @@ var DAA_STRATEGY = (function() {
     }
     return {value:delta,why:notes.join('; ')};
   }
-  function rank(catalog,input,id,limit) {
-    var state=input||{}, selected=profile(id);
-    var rows=DAA.recommend(catalog,state,80);
+  function rank(catalog,input,id,limit,baseRows) {
+    var state=DAA.context(catalog,input), selected=profile(id);
+    var rows=baseRows||DAA.recommend(catalog,state,80);
     var mapped=rows.map(function(row) {
       var extra=boost(row,selected.id,state);
       var output={},k;
@@ -76,7 +71,7 @@ var DAA_STRATEGY = (function() {
     return mapped.slice(0,Math.min(80,Math.floor(n)));
   }
   function audit(catalog,input) {
-    var s=input||{}, heroes=(catalog&&Array.isArray(catalog.heroes)?catalog.heroes:[]),
+    var s=DAA.context(catalog,input), heroes=(catalog&&Array.isArray(catalog.heroes)?catalog.heroes:[]),
       heroId=String(s.heroId==null?'':s.heroId),
       heroKnown=heroes.some(function(h){return String(h.id)===heroId;}),
       allEnemies=Array.isArray(s.enemyHeroIds)?s.enemyHeroIds.slice(0,6):[],
@@ -106,10 +101,10 @@ var DAA_STRATEGY = (function() {
       ownItemsAnnotated:Array.isArray(s.owned)?s.owned.length:0,
       warnings:warnings};
   }
-  function compare(catalog,input) {
-    var state=input||{}, data=[];
+  function compare(catalog,input,baseRows) {
+    var state=DAA.context(catalog,input), data=[], base=baseRows||DAA.recommend(catalog,state,80);
     PROFILES.forEach(function(p){
-      var rows=rank(catalog,state,p.id,80);
+      var rows=rank(catalog,state,p.id,80,base);
       var affordable=null,first=rows.length?rows[0]:null;
       for(var i=0;i<rows.length;i++)
         if(rows[i].affordable===true){affordable=rows[i];break;}

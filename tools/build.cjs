@@ -7,6 +7,8 @@ const crypto = require('node:crypto');
 const {ROOT,CACHE,OUT,findGamePath,readVpkIndex,extractVpkFile} = require('./common');
 const {compileJs,compileCss,compileXml,readBlocks} = require('./s2res');
 const {writeVpk} = require('./vpk');
+const {version}=require('../package.json');
+const {readCatalog,catalogScript}=require('./catalog.cjs');
 const STOCK_HUD_URL =
   'https://raw.githubusercontent.com/SteamTracking/GameTracking-Deadlock/master/game/citadel/pak01_dir/panorama/layout/hud.xml';
 const CONFIG_PATH=path.join(ROOT,'config.json');
@@ -153,12 +155,9 @@ async function stockHud(game,options={}) {
   // prove SteamTracking's latest extracted HUD belongs to this exact build.
   return xml;
 }
-function scriptBundle(root,catalogFile,cfg) {
-  const data=fs.readFileSync(catalogFile,'utf8');
-  if(!/^\s*var DAA_CATALOG\s*=/.test(data))
-    throw new Error('Invalid executable catalog; run npm run sync');
-  return data+'\nvar DAA_SETTINGS = '+JSON.stringify({
-    autoShowShop:cfg.autoShowShop,hotkey:cfg.hotkey})+';\n'+
+function scriptBundle(root,catalog,cfg) {
+  return catalogScript(catalog)+'\nvar DAA_SETTINGS = '+JSON.stringify({
+    version:version,autoShowShop:cfg.autoShowShop,hotkey:cfg.hotkey})+';\n'+
     SCRIPT_SOURCES.map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n');
 }
 function validRecordTarget(record) {
@@ -209,7 +208,7 @@ function install(game,built,filenameValue,options={}) {
     fs.renameSync(tmp,target);newActive=true;
     const installedHash=sha256(fs.readFileSync(target));
     if(installedHash!==expected)throw new Error('Installed VPK hash mismatch');
-    writeRecord(recordPath,{target,sha256:installedHash,version:7,
+    writeRecord(recordPath,{target,sha256:installedHash,schemaVersion:1,version:version,
       sourceVpkSha256:sha256(fs.readFileSync(path.join(game,'game','citadel','pak01_dir.vpk')))});
     completed=true;
     if(movedOld)fs.unlinkSync(backup);
@@ -243,8 +242,9 @@ async function build(options={}) {
   if(!game)throw new Error('Deadlock not found; set gamePath in config.json');
   const root=options.root||ROOT,out=options.out||OUT;
   const vpk=path.join(game,'game','citadel','pak01_dir.vpk');
-  const catalog=options.catalogPath||path.join(root,'generated','catalog.js');
+  const catalog=options.catalogPath||path.join(root,'generated','catalog.json');
   if(!fs.existsSync(catalog))throw new Error('Missing catalog. Run npm run sync first');
+  const snapshot=readCatalog(catalog);
   const idx=readVpkIndex(vpk);
   const compiled=chooseScriptTemplate(vpk,idx);
   const xmlTemplate=extractVpkFile(vpk,'panorama/layout/hud.vxml_c');
@@ -252,7 +252,7 @@ async function build(options={}) {
   validateResource(xmlTemplate,'HUD layout');
   validateResource(cssTemplate,'HUD styles');
   const markup=injectHud(await stockHud(game,options),compiled.path);
-  const script=scriptBundle(root,catalog,cfg);
+  const script=scriptBundle(root,snapshot.catalog,cfg);
   const files=[
     {path:'panorama/layout/hud.vxml_c',data:compileXml(markup,xmlTemplate)},
     {path:'panorama/styles/deadlock_ai_advisor.vcss_c',data:compileCss(
@@ -270,10 +270,10 @@ async function build(options={}) {
     fs.renameSync(tmp,result);
   } finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
   const manifest={
-    schemaVersion:1,toolVersion:'0.7.0',buildTime:new Date().toISOString(),
+    schemaVersion:1,toolVersion:version,buildTime:new Date().toISOString(),
     gameVpkSha256:sha256(fs.readFileSync(vpk)),
     stockHudSha256:sha256(Buffer.from(markup,'utf8')),
-    catalogSha256:sha256(fs.readFileSync(catalog)),
+    catalogSha256:sha256(snapshot.bytes),
     scriptTemplate:compiled.source,addonFile:builtName,
     addonSha256:sha256(fs.readFileSync(result)),
     fileCount:files.length,warning:'Not validated in a running Deadlock client'

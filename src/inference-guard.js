@@ -5,19 +5,9 @@
 var DAA_INFERENCE = (function () {
   'use strict';
   function ctx(state) {
-    var s = state || {};
-    var ids = Array.isArray(s.enemyHeroIds) ? s.enemyHeroIds.map(String).slice(0,6).sort() : [];
-    var owned = Array.isArray(s.owned) ? s.owned.map(String).sort() : [];
-    var enemyItems = Array.isArray(s.enemyItemIds) ? s.enemyItemIds.map(String).slice(0,12).sort() : [];
-    var threats = s.threats || {};
-    var flagKeys = ['healing','control','bullets','spirit'];
-    var flags = flagKeys.map(function(k){return threats[k] === true ? '1' : '0';}).join('');
-    var pins = Array.isArray(s.pinned) ? s.pinned.map(String).slice(0,5) : [];
-    return [String(s.heroId == null ? '' : s.heroId), ids.join(','),
-      owned.join(','), s.souls == null ? '?' : String(s.souls),
-      String(s.slots == null ? 9 : s.slots), flags, pins.join(','),
-      String(s.sessionEpoch == null ? 0 : s.sessionEpoch),enemyItems.join(','),
-      String(s.strategy == null ? 'balanced' : s.strategy)].join('|');
+    var s=DAA.context(null,state);
+    return JSON.stringify([s.heroId,s.enemyHeroIds.slice().sort(),s.owned.slice().sort(),
+      s.souls,s.slots,s.threats,s.pinned,s.sessionEpoch,s.enemyItemIds.slice().sort(),s.strategy]);
   }
   function validate(catalog, state, proposal) {
     if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal))

@@ -9,19 +9,11 @@ var DAA_INVENTORY = (function () {
     return map;
   }
   function clean(catalog, owned) {
-    var known=catalogMap(catalog), out=[], seen={};
-    (Array.isArray(owned) ? owned : []).forEach(function (raw) {
-      var id=String(raw);
-      if(known[id] && !seen[id]) {seen[id]=true;out.push(id);}
-    });
-    return out;
+    return DAA.context(catalog,{owned:owned}).owned;
   }
-  function capacity(value) {
-    var n=Number(value);
-    return isFinite(n) ? Math.max(9, Math.min(12,Math.floor(n))) : 9;
-  }
+  function capacity(value) { return DAA.capacity(value); }
   function mark(catalog, owned, rawId, slots) {
-    var map=catalogMap(catalog), id=String(rawId), item=map[id],
+    var map=catalogMap(catalog), id=DAA.id(rawId), item=map[id],
       base=clean(catalog,owned), max=capacity(slots);
     if(!item)return {ok:false,error:'unknown-item',owned:base};
     if(base.indexOf(id)>=0)return {ok:false,error:'already-owned',owned:base};
@@ -31,7 +23,7 @@ var DAA_INVENTORY = (function () {
       if(base.indexOf(cid)<0 || !candidate || candidate.cost>=item.cost)return;
       if(!consumed || candidate.cost>map[consumed].cost)consumed=cid;
     });
-    if(base.length>=max&&!consumed)return {ok:false,error:'full-inventory',owned:base};
+    if(base.length>max||(base.length>=max&&!consumed))return {ok:false,error:'full-inventory',owned:base};
     var next=base.filter(function(x){return x!==consumed;});
     next.push(id);
     return {ok:true,error:null,owned:next,consumed:consumed,
@@ -40,16 +32,17 @@ var DAA_INVENTORY = (function () {
   }
   function remove(catalog,owned,id) {
     var base=clean(catalog,owned);
-    id=String(id);
+    id=DAA.id(id);
     if(base.indexOf(id)<0)return {ok:false,error:'not-owned',owned:base};
     return {ok:true,error:null,owned:base.filter(function(x){return x!==id;}),
       previous:base};
   }
-  function undo(catalog,history,owned) {
+  function undo(catalog,history,owned,slots) {
     var h=Array.isArray(history)?history:[];
     if(!h.length)return {ok:false,owned:clean(catalog,owned),history:[]};
-    var last=h[h.length-1];
-    return {ok:true,owned:clean(catalog,last),
+    var last=clean(catalog,h[h.length-1]);
+    if(last.length>capacity(slots))return {ok:false,error:'full-inventory',owned:clean(catalog,owned),history:h.slice()};
+    return {ok:true,owned:last,
       history:h.slice(0,-1)};
   }
   function push(history,previous) {

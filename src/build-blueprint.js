@@ -6,12 +6,11 @@
  */
 var DAA_BLUEPRINT = (function () {
   'use strict';
-  var VERSION='DAA1', MAX_LENGTH=1536, MAX_ID_DIGITS=15;
+  var VERSION='DAA1', MAX_LENGTH=1536;
   var FIELDS=['healing','control','bullets','spirit'];
   var STRATEGIES=['balanced','survival','pressure','budget'];
   function token(value) {
-    var s=String(value);
-    return /^[1-9][0-9]{0,14}$/.test(s)?s:null;
+    return DAA.id(value);
   }
   function validHeroes(catalog) {
     var known={};
@@ -49,8 +48,8 @@ var DAA_BLUEPRINT = (function () {
     var heroId=v.heroId==null||v.heroId===''?'':token(v.heroId);
     if(heroId===null||(heroId&&!heroes[heroId]))
       throw new Error('hero: unknown ID');
-    var slots=Number(v.slots);
-    if(!isFinite(slots)||Math.floor(slots)!==slots||slots<9||slots>12)
+    var slots=DAA.integer(v.slots);
+    if(slots===null||slots<9||slots>12)
       throw new Error('slots: expected 9..12');
     var enemyHeroIds=checkedList(v.enemyHeroIds||[],heroes,6,'enemy heroes');
     if(heroId&&enemyHeroIds.indexOf(heroId)!==-1)

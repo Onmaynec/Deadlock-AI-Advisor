@@ -3,6 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const {version}=require('../package.json');
+const {readCatalog}=require('./catalog.cjs');
 const {ROOT,CACHE,OUT,findGamePath,readVpkIndex} = require('./common');
 function hash(file) {return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
 function inspect(args={}) {
@@ -13,13 +15,13 @@ function inspect(args={}) {
   const pak=Number(cfg.pakNumber==null?88:cfg.pakNumber);
   if(!Number.isInteger(pak)||pak<1||pak>99) {
     add('error','invalid-slot','pakNumber должен быть целым числом от 1 до 99');
-    return {healthy:false,checks:results,gameFound:false};
+    return {healthy:false,checks:results,gameFound:false,version};
   }
   const filename='pak'+String(pak).padStart(2,'0')+'_dir.vpk';
   const game=args.gamePath!==undefined?args.gamePath:findGamePath(cfg);
   if(!game) {
     add('error','game-not-found','Deadlock не найдена: укажи gamePath в config.json');
-    return {healthy:false,checks:results,gameFound:false};
+    return {healthy:false,checks:results,gameFound:false,version};
   }
   const citadel=path.join(game,'game','citadel');
   const stock=path.join(citadel,'pak01_dir.vpk');
@@ -54,18 +56,15 @@ function inspect(args={}) {
   if(!fs.existsSync(catalogFile)) add('error','catalog-missing','Нет generated/catalog.json: npm run sync');
   else {
     try {
-      const cat=JSON.parse(fs.readFileSync(catalogFile,'utf8'));
-      if(!Array.isArray(cat.heroes)||!cat.heroes.length||
-          !Array.isArray(cat.items)||cat.items.length<20)
-        add('error','catalog-incomplete','Каталог не прошёл проверку минимального состава');
-      else {
-        add('ok','catalog-valid','Каталог: '+cat.heroes.length+' героев, '+cat.items.length+' предметов');
-        const age=Date.now()-Date.parse(cat.generatedAt);
-        if(!Number.isFinite(age)) add('warn','catalog-date-unknown','Не установлена дата обновления каталога');
-        else if(age>14*86400*1000) add('warn','catalog-stale','Каталог старше 14 дней; обнови через npm run sync');
-      }
+      const {catalog:cat}=readCatalog(catalogFile);
+      add('ok','catalog-valid','Каталог: '+cat.heroes.length+' героев, '+cat.items.length+' предметов');
+      const age=Date.now()-Date.parse(cat.generatedAt);
+      if(!Number.isFinite(age)) add('warn','catalog-date-unknown','Не установлена дата обновления каталога');
+      else if(age>14*86400*1000) add('warn','catalog-stale','Каталог старше 14 дней; обнови через npm run sync');
     } catch(e){add('error','catalog-invalid','Повреждён generated/catalog.json: '+e.message);}
   }
+  if(fs.existsSync(catalogFile+'.lock'))
+    add('warn','catalog-locked','Каталог обновляется или осталась блокировка прерванного обновления');
   if(!fs.existsSync(built)) add('warn','no-built-vpk','Нет готового VPK в out; команда npm run build создаст его');
   else {
     add('ok','built-vpk','Собранный VPK присутствует');
@@ -73,6 +72,10 @@ function inspect(args={}) {
     else {
       try {
         const manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+        if(manifest.toolVersion!==version)
+          add('warn','build-version-mismatch','VPK собран другой версией инструмента; рекомендуется пересборка');
+        if(manifest.catalogSha256&&fs.existsSync(catalogFile)&&manifest.catalogSha256!==hash(catalogFile))
+          add('warn','build-catalog-changed','Каталог изменился после сборки VPK; нужна пересборка');
         if(manifest.addonSha256!==hash(built))
           add('error','build-hash-mismatch','Собранный VPK не совпадает с manifest SHA-256');
         else add('ok','build-manifest-valid','Контрольная сумма сборки подтверждена');
@@ -107,6 +110,8 @@ function inspect(args={}) {
     else if(typeof record.sha256!=='string'||hash(target)!==record.sha256)
       add('error','installed-hash-mismatch','VPK изменён после установки; автоматическое удаление небезопасно');
     else add('ok','installed-hash-ok','Установленный VPK совпадает с контролем целостности');
+    if(record && record.version!==undefined && record.version!==version)
+      add('warn','installed-version-mismatch','Установлена предыдущая версия мода; рекомендуется обновление');
     if(record && record.sourceVpkSha256 && fs.existsSync(stock) &&
        record.sourceVpkSha256!==hash(stock))
       add('warn','installed-stock-changed','Версия базового VPK изменилась после установки мода');
@@ -122,7 +127,7 @@ function inspect(args={}) {
       add('warn','game-newer-than-mod','Файлы игры обновлены после установки мода; пересобери VPK');
   }
   return {healthy:!results.some(x=>x.level==='error'),gameFound:true,
-    checks:results,version:'0.8.0'};
+    checks:results,version};
 }
 function main() {
   const configPath=path.join(ROOT,'config.json');
@@ -130,7 +135,7 @@ function main() {
   const report=inspect({config:cfg});
   if(process.argv.includes('--json')) console.log(JSON.stringify(report,null,2));
   else {
-    console.log('Deadlock AI Advisor — проверка установки (без изменений файлов)');
+    console.log('Deadlock AI Advisor v'+version+' — проверка установки (без изменений файлов)');
     report.checks.forEach(c=>console.log('['+c.level.toUpperCase()+'] '+c.message));
     console.log(report.healthy?'Диагностика: критических ошибок не обнаружено':
       'Диагностика: обнаружены проблемы, проверь сообщения выше');

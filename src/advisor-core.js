@@ -33,42 +33,83 @@ var DAA = (function () {
     return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   }
   function money(n) {
+    if(typeof n!=='number'&&typeof n!=='string')return 0;
     n = Number(n);
     return isFinite(n) && n >= 0 ? Math.floor(n) : 0;
   }
+  function id(value) {
+    if (typeof value !== 'number' && typeof value !== 'string') return null;
+    var token=String(value);
+    return /^[1-9][0-9]{0,14}$/.test(token) ? token : null;
+  }
+  function integer(value) {
+    if (typeof value !== 'number' &&
+        !(typeof value === 'string' && /^[0-9]+$/.test(value))) return null;
+    var n=Number(value);
+    return isFinite(n) && n>=0 && Math.floor(n)===n ? n : null;
+  }
+  function budget(value) {
+    var n=integer(value);
+    return n!==null && n<=99999999 ? n : null;
+  }
+  function capacity(value) {
+    var n=integer(value);
+    return n===null ? 9 : Math.max(9,Math.min(12,n));
+  }
+  function ids(raw, known, limit) {
+    var out=[],seen={};
+    (Array.isArray(raw)?raw:[]).forEach(function(value) {
+      var token=id(value);
+      if(token && (!known || known[token]===true) && !seen[token] &&
+          (limit===undefined || out.length<limit)) {
+        seen[token]=true;out.push(token);
+      }
+    });
+    return out;
+  }
   function normalise(raw) {
-    var items = [];
+    var items=[],seen={};
     if (!raw || !Array.isArray(raw.items)) return items;
     raw.items.forEach(function (it) {
-      if (!it || !isFinite(Number(it.id)) || !it.name) return;
-      var category = key(it.slot);
-      var cost = money(it.cost);
-      if (['weapon', 'vitality', 'spirit'].indexOf(category) < 0 || cost === 0 || it.shopable === false) return;
-      items.push({id: String(it.id), name: String(it.name), cost: cost, slot: category,
-        components: Array.isArray(it.components) ? it.components.map(function (x) {return String(x);}) : []});
+      if (!it || !id(it.id) || typeof it.name!=='string' || !it.name.trim()) return;
+      var category = typeof it.slot==='string'?key(it.slot):'';
+      var cost = budget(it.cost), token=id(it.id);
+      if (['weapon','vitality','spirit'].indexOf(category)<0 || !cost ||
+          it.shopable===false || seen[token]) return;
+      seen[token]=true;
+      items.push({id:token,name:it.name,cost:cost,slot:category,components:ids(it.components)});
     });
     return items;
   }
+  function context(catalog, input, preparedItems) {
+    var s=input && typeof input==='object' && !Array.isArray(input)?input:{};
+    var knownItems=catalog?{}:null, knownHeroes=catalog&&Array.isArray(catalog.heroes)?{}:null;
+    if(knownItems)(preparedItems||normalise(catalog)).forEach(function(it){knownItems[it.id]=true;});
+    if(knownHeroes)catalog.heroes.forEach(function(h){if(h&&id(h.id))knownHeroes[id(h.id)]=true;});
+    var hero=id(s.heroId);
+    if(knownHeroes && !knownHeroes[hero])hero=null;
+    var owned=ids(s.owned,knownItems), slots=capacity(s.slots), threats={};
+    THREATS.forEach(function(k){threats[k]=!!(s.threats&&s.threats[k]===true);});
+    return {heroId:hero||'',souls:budget(s.souls),slots:slots,owned:owned,
+      pinned:ids(s.pinned,knownItems).filter(function(v){return owned.indexOf(v)<0;}).slice(0,5),
+      enemyHeroIds:ids(s.enemyHeroIds,knownHeroes).filter(function(v){return v!==hero;}).slice(0,6),
+      enemyItemIds:ids(s.enemyItemIds,knownItems,12),threats:threats,
+      sessionEpoch:integer(s.sessionEpoch)||0,
+      strategy:['balanced','survival','pressure','budget'].indexOf(s.strategy)>=0?s.strategy:'balanced'};
+  }
   function recommend(catalog, snapshot, limit) {
     var items = normalise(catalog);
-    var state = snapshot || {};
-    // Unknown budget must NEVER be interpreted as zero or "can buy".
-    var knownBudget = state.souls !== null && state.souls !== undefined &&
-      state.souls !== '' && typeof state.souls !== 'boolean' &&
-      isFinite(Number(state.souls)) && Number(state.souls) >= 0 && Number(state.souls) <= 99999999;
-    var available = knownBudget ? money(state.souls) : null;
+    var state = context(catalog,snapshot,items);
+    var available = state.souls, knownBudget=available!==null;
     var owned = {}, catalogById = {};
-    items.forEach(function(it){catalogById[it.id] = it;});
-    (state.owned || []).forEach(function (id) { if (catalogById[String(id)]) owned[String(id)] = true; });
+    items.forEach(function(it){catalogById[it.id]=it;});
+    state.owned.forEach(function(id){owned[id]=true;});
     var pinned = {};
-    (state.pinned || []).forEach(function(id, index) {
-      if (catalogById[String(id)] && pinned[String(id)] === undefined)
-        pinned[String(id)] = index;
-    });
-    var slotLimit = state.slots === undefined || state.slots === null ? null :
-      Math.max(9, Math.min(12, money(state.slots)));
+    state.pinned.forEach(function(id,index){pinned[id]=index;});
+    var slotLimit = state.slots;
     var usedSlots = Object.keys(owned).length;
-    var enemies = Array.isArray(state.enemyHeroIds) ? state.enemyHeroIds.slice(0,6) : [];
+    if (usedSlots > slotLimit) return [];
+    var enemies = state.enemyHeroIds;
     var matchupMap = (catalog && catalog.heroMatchups && catalog.heroMatchups[String(state.heroId)]) || {};
     var threats = state.threats || {};
     var ownedSlots = {weapon: 0, spirit: 0, vitality: 0};
@@ -79,6 +120,12 @@ var DAA = (function () {
       heroMax = Math.max(heroMax, Number(heroStats[id]) || 0);
     });
     items.forEach(function (it) { if (owned[it.id]) ownedSlots[it.slot]++; });
+    var matchupPeaks={};
+    enemies.forEach(function(eid){
+      var group=matchupMap[eid]||{}, peak=0;
+      Object.keys(group).forEach(function(k){peak=Math.max(peak,Number(group[k])||0);});
+      matchupPeaks[eid]=peak;
+    });
     var scored = [];
     items.forEach(function (it) {
       if (owned[it.id]) return;
@@ -91,7 +138,7 @@ var DAA = (function () {
             component.cost < it.cost) ownedComponent = component;
       });
       var effectiveCost = ownedComponent ? it.cost - ownedComponent.cost : it.cost;
-      var fullInventory = slotLimit !== null && usedSlots >= slotLimit && !ownedComponent;
+      var fullInventory = usedSlots >= slotLimit && !ownedComponent;
       if (fullInventory) return;
       var canBuy = knownBudget ? effectiveCost <= available : null;
       var why = [];
@@ -124,8 +171,7 @@ var DAA = (function () {
         var group = matchupMap[String(eid)] || {};
         var matches = Number(group[it.id]) || 0;
         if (matches < 100) return;
-        var peak = 0;
-        Object.keys(group).forEach(function(k) { peak = Math.max(peak, Number(group[k]) || 0); });
+        var peak = matchupPeaks[eid];
         if (peak <= 0) return;
         matchedEnemies++;
         score += Math.min(1.4, 0.6 + 0.8 * Math.sqrt(matches / peak));
@@ -158,18 +204,8 @@ var DAA = (function () {
     return scored.slice(0, Math.max(0, Math.min(80, money(limit == null ? 5 : limit))));
   }
   function plan(catalog, snapshot, count) {
-    var state = snapshot || {};
-    var available = state.souls === null || state.souls === undefined ||
-      state.souls === '' || typeof state.souls === 'boolean' ||
-      !isFinite(Number(state.souls)) || Number(state.souls) < 0 ?
-      null : money(state.souls);
-    var known = {}, seen = {}, owned = [];
-    normalise(catalog).forEach(function(it) {known[it.id] = true;});
-    (Array.isArray(state.owned) ? state.owned : []).forEach(function(x) {
-      var id=String(x);
-      if(known[id] && !seen[id]) {owned.push(id);seen[id]=true;}
-    });
-    var slots = Math.max(9, Math.min(12, money(state.slots == null ? 9 : state.slots)));
+    var state = context(catalog,snapshot);
+    var available=state.souls, owned=state.owned, slots=state.slots;
     var rows = recommend(catalog, state, count == null ? 6 : count);
     return {
       items: rows, usedSlots: owned.length, slotLimit: slots,
@@ -182,6 +218,7 @@ var DAA = (function () {
         }))
     };
   }
-  return {recommend: recommend, plan:plan, normalise: normalise, key: key, money: money, threats: THREATS};
+  return {recommend:recommend,plan:plan,normalise:normalise,key:key,money:money,
+    id:id,integer:integer,budget:budget,capacity:capacity,ids:ids,context:context,threats:THREATS};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = DAA;

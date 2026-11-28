@@ -1,7 +1,9 @@
 'use strict';
 // Downloads current public Deadlock item and hero metadata at BUILD time, not at game runtime.
-const fs = require('node:fs');
 const path = require('node:path');
+const {version}=require('../package.json');
+const {validateCatalog,writeCatalog,validId,validName,MAX_COUNT}=require('./catalog.cjs');
+const core=require('../src/advisor-core.js');
 const ROOT = path.resolve(__dirname, '..');
 const DEST = path.join(ROOT, 'generated');
 const API = 'https://api.deadlock-api.com/v1/assets/';
@@ -13,29 +15,29 @@ function listResponse(json) {
   throw new Error('API payload is not a list. Schema may have changed.');
 }
 function transform(heroes, items) {
-  const heroList = listResponse(heroes).filter(h => h && Number.isFinite(Number(h.id)) &&
-      typeof h.name === 'string' && h.name.trim()).map(h => ({
+  const heroList = listResponse(heroes).filter(h => h && validId(h.id) && validName(h.name)).map(h => ({
         id: Number(h.id), name: h.name, className: String(h.class_name || '').toLowerCase()
       }));
-  const itemList = listResponse(items).filter(i => i && Number.isFinite(Number(i.id)) &&
-      typeof i.name === 'string' && Number.isFinite(Number(i.cost)) && Number(i.cost) > 0 &&
-      ['weapon','vitality','spirit'].includes(String(i.item_slot_type || '').toLowerCase()) &&
+  const eligibleItems = listResponse(items).filter(i => i && validId(i.id) && validName(i.name) && core.budget(i.cost)>0 &&
+      typeof i.item_slot_type==='string' && ['weapon','vitality','spirit'].includes(i.item_slot_type.toLowerCase()) &&
       i.shopable === true && i.disabled !== true && Number(i.item_tier) !== 5 &&
-      (i.type === undefined || i.type === 'upgrade')).map(i => ({
-        id: Number(i.id), name: i.name, cost: Math.floor(Number(i.cost)),
+      (i.type === undefined || i.type === 'upgrade'));
+  const itemList=eligibleItems.map(i => ({
+        id: Number(i.id), name: i.name, cost: Number(i.cost),
         slot: i.item_slot_type.toLowerCase(), shopable: true
       }));
   // component_items is a list of internal class names. Resolve only current shop items.
   const classToId = new Map();
-  const validIds = new Set(itemList.map(x => x.id));
-  listResponse(items).forEach(i => {
+  eligibleItems.forEach(i => {
     if (i && typeof i.class_name === 'string' &&
-        /^[a-z0-9_]{3,100}$/.test(i.class_name) &&
-        validIds.has(Number(i.id))) classToId.set(i.class_name, Number(i.id));
+        /^[a-z0-9_]{3,100}$/.test(i.class_name)) {
+      if(classToId.has(i.class_name)&&classToId.get(i.class_name)!==Number(i.id))
+        throw new Error('Invalid catalog: ambiguous item class '+i.class_name);
+      classToId.set(i.class_name,Number(i.id));
+    }
   });
   const byId = new Map(itemList.map(i => [i.id, i]));
-  const rawById = new Map(listResponse(items).filter(i => i && Number.isFinite(Number(i.id)))
-    .map(i => [Number(i.id), i]));
+  const rawById = new Map(eligibleItems.map(i => [Number(i.id), i]));
   for (const item of itemList) {
     const raw = rawById.get(item.id);
     const components = raw && Array.isArray(raw.component_items) ? raw.component_items.slice(0, 8) : [];
@@ -48,14 +50,14 @@ function transform(heroes, items) {
   }
   heroList.sort((a,b) => a.name.localeCompare(b.name));
   itemList.sort((a,b) => a.name.localeCompare(b.name));
-  return {heroes: heroList, items: itemList};
+  return validateCatalog({heroes:heroList,items:itemList});
 }
 async function get(name, language) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
     const r = await fetch(API + name + '?language=' + encodeURIComponent(language || 'english'), {
-      headers: {'User-Agent':'Deadlock-AI-Advisor/0.5.0'}, signal: controller.signal
+      headers: {'User-Agent':'Deadlock-AI-Advisor/'+version}, signal: controller.signal
     });
     if (!r.ok) throw new Error(name + ' HTTP ' + r.status);
     return await r.json();
@@ -66,10 +68,10 @@ function normaliseStats(rows, catalog) {
   const itemIds = new Set(catalog.items.map(i => String(i.id)));
   const stats = {};
   listResponse(rows).forEach(row => {
-    if (!row) return;
+    if (!row || !validId(row.bucket) || !validId(row.item_id)) return;
     const hero = String(row.bucket), item = String(row.item_id);
-    const count = Math.floor(Number(row.matches));
-    if (!heroIds.has(hero) || !itemIds.has(item) || !Number.isFinite(count) || count < 100) return;
+    const count = core.integer(row.matches);
+    if (!heroIds.has(hero) || !itemIds.has(item) || count===null || count < 100 || count>MAX_COUNT) return;
     if (!stats[hero]) stats[hero] = {};
     stats[hero][item] = Math.max(stats[hero][item] || 0, count);
   });
@@ -80,7 +82,7 @@ async function getStats() {
   const timer = setTimeout(() => controller.abort(), 45000);
   try {
     const response = await fetch('https://api.deadlock-api.com/v1/analytics/item-stats?bucket=hero&min_matches=100',
-      {headers: {'User-Agent':'Deadlock-AI-Advisor/0.5.0'}, signal:controller.signal});
+      {headers: {'User-Agent':'Deadlock-AI-Advisor/'+version}, signal:controller.signal});
     if (!response.ok) throw new Error('analytics HTTP ' + response.status);
     return await response.json();
   } finally { clearTimeout(timer); }
@@ -91,15 +93,14 @@ function addAliases(catalog, localHeroes, localItems) {
   function attach(target, raw) {
     const byId=new Map(target.map(x=>[Number(x.id),x]));
     for(const row of listResponse(raw)) {
-      if(!row || !Number.isFinite(Number(row.id)) ||
-          typeof row.name!=='string') continue;
+      if(!row || !validId(row.id) || !validName(row.name)) continue;
       const item=byId.get(Number(row.id));
       const alias=row.name.trim();
       if(!item || alias.length<2 || alias.length>90 ||
           alias[0]==='#' || alias[0]==='{' ||
           alias.toLowerCase()===item.name.toLowerCase()) continue;
       if(!item.aliases) item.aliases=[];
-      if(!item.aliases.some(v=>v.toLowerCase()===alias.toLowerCase())) {
+      if(item.aliases.length<16&&!item.aliases.some(v=>v.toLowerCase()===alias.toLowerCase())) {
         item.aliases.push(alias);added++;
       }
     }
@@ -130,9 +131,7 @@ async function main() {
     console.warn('Hero analytics unavailable; using baseline/counter scoring:', e.message);
   }
   catalog.generatedAt = new Date().toISOString();
-  fs.mkdirSync(DEST, {recursive:true});
-  fs.writeFileSync(path.join(DEST,'catalog.json'), JSON.stringify(catalog,null,2) + '\n');
-  fs.writeFileSync(path.join(DEST,'catalog.js'), 'var DAA_CATALOG = ' + JSON.stringify(catalog) + ';\n');
+  writeCatalog(path.join(DEST,'catalog.json'),catalog);
   console.log('Synced ' + catalog.heroes.length + ' heroes and ' + catalog.items.length + ' shopable items');
 }
 if (require.main === module) main().catch(e => {console.error('Sync error:',e.message);process.exitCode=1;});
