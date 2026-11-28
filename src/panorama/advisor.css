@@ -114,3 +114,8 @@
   border: 1px solid #61788b; padding: 4px 8px;
   color: #ebf1e9; font-size: 13px; }
 .DAABlueprintInput:focus { border: 1px solid #89c5bb; }
+
+/* v1.2 — collapsed match context and source provenance. */
+.DAAMatchPanel { width: 100%; flow-children: down; visibility: collapse;
+  background-color: #172a32; padding: 8px; margin-bottom: 6px; }
+.DAAMatchPanel.DAAMatchOpen { visibility: visible; }

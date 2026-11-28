@@ -95,8 +95,9 @@ test('real Panorama script creates a native panel and all controls without a bro
   const inventory=fs.readFileSync(path.join(__dirname,'..','src','inventory-state.js'),'utf8');
   const health=fs.readFileSync(path.join(__dirname,'..','src','hud-health.js'),'utf8');
   const native=fs.readFileSync(path.join(__dirname,'..','src','native-diagnostics.js'),'utf8');
+  const match=fs.readFileSync(path.join(__dirname,'..','src','match-intelligence.js'),'utf8');
   const hud=fs.readFileSync(path.join(__dirname,'..','src','panorama','advisor.js'),'utf8');
-  vm.runInContext(core+'\n'+telemetry+'\n'+roster+'\n'+feed+'\n'+evidence+'\n'+guard+'\n'+route+'\n'+strategy+'\n'+blueprint+'\n'+inventory+'\n'+health+'\n'+native+'\n'+hud,context,{timeout:2000});
+  vm.runInContext(core+'\n'+telemetry+'\n'+roster+'\n'+feed+'\n'+evidence+'\n'+guard+'\n'+route+'\n'+strategy+'\n'+blueprint+'\n'+inventory+'\n'+health+'\n'+native+'\n'+match+'\n'+hud,context,{timeout:2000});
   const shopTrigger=new Panel('Panel',root,'AbilitiesContainer');
   const widget=root.FindChildTraverse('DeadlockAIAdvisorRoot');
   assert.ok(widget,'HUD widget exists');
@@ -150,6 +151,20 @@ test('real Panorama script creates a native panel and all controls without a bro
     p.text.includes('Маршрут (Выживание) на текущие 2400 душ')));
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('Останется:')));
+  press('Контекст матча');
+  assert.ok(descendants(widget).some(p=>p.BHasClass('DAAMatchOpen')));
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Лечение: эвристика отмеченного предмета')));
+  const beforePhase=rankingCalls,beforeRoute=routeCalls;
+  press('Фаза: Не задана');
+  press('Адаптация: выкл');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Фаза: Начало [вручную]')&&p.text.includes('адаптация активна')));
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Адаптация: начало')));
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Маршрут (Выживание · Начало)')));
+  assert.ok(rankingCalls>beforePhase&&routeCalls>beforeRoute);
+  const cached=rankingCalls;
+  press('Свернуть контекст');press('Контекст матча');
+  assert.equal(rankingCalls,cached);
+  press('Адаптация: вкл');
   press('Найти мой предмет');
   const mySearch=descendants(widget).find(p=>p.type==='TextEntry' && p.BHasClass('DAAInventorySearchInput'));
   assert.ok(mySearch,'full catalog own-item search exists');
@@ -227,15 +242,19 @@ test('real Panorama script creates a native panel and all controls without a bro
   press('Проверить код');
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('Проверено.')));
+  press('Адаптация: выкл');
   press('Новый матч');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Фаза: Не задана · адаптация ждёт фазу')));
   press('+500'); // fresh manual balance in the new match
   press('Применить код');
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('Код изменился или ещё не проверен')));
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('Слоты 0/9')));
+  press('Фаза: Не задана');
   press('Проверить код');
   press('Применить код');
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Фаза: Не задана · адаптация ждёт фазу')));
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
     p.text.includes('Сборка импортирована')));
   assert.ok(descendants(widget).some(p=>p.type==='Label' &&
@@ -275,12 +294,23 @@ test('real Panorama script creates a native panel and all controls without a bro
   press('Другой герой');
   press('+500');
   press('Авто-герой');
+  // Conflicting visible hero classes must never choose the first catalog entry.
+  shop.AddClass('hero_testhero');scheduled.shift()();
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text==='Герой: TestHero (HUD)'));
+  shop.AddClass('hero_enemy');scheduled.shift()();
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text==='Герой: не определён'));
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Герой: нет данных · баланс:')));
+  shop.SetHasClass('hero_enemy',false);scheduled.shift()();
+  assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text==='Герой: TestHero (HUD)'));
+  // Invalidate the gold source before the final unknown-budget assertion.
+  goldLabel.text='{s:gold}';scheduled.shift()();
   press('Отчёт совместимости');
   const reportText=descendants(widget).find(p=>p.BHasClass('DAANativeReport')).text;
   const report=JSON.parse(reportText);
   assert.equal(report.gameFingerprint,'a'.repeat(64));
   assert.ok(report.observations.hotkeyInvoked>0&&report.observations.shopOpened>0&&report.observations.shopClosed>0);
   assert.ok(report.observations.blueprintValidated>0&&report.observations.blueprintApplied>0);
+  assert.ok(report.observations.phaseSelected>0&&report.observations.adaptiveToggled>0);
   assert.ok(messages.includes('[DAA_DIAG] '+reportText));
   assert.ok(!reportText.includes('TestHero')&&!reportText.includes('TestEnemy')&&!reportText.includes('DAA1:'));
   assert.ok(descendants(widget).some(p=>p.type==='Label'&&p.text.includes('Души: ?')));

@@ -2,7 +2,7 @@ var DAA_NATIVE_DIAGNOSTICS=(function(){
   'use strict';
   var events=['uiCreated','hotkeyRegistered','hotkeyInvoked','shopOpened','shopClosed',
     'heroObserved','soulsObserved','rosterObserved','textEntryChanged','blueprintValidated',
-    'blueprintApplied','clipboardRequested','clipboardError','heroProbeError','pollError'];
+    'blueprintApplied','phaseSelected','adaptiveToggled','clipboardRequested','clipboardError','heroProbeError','pollError'];
   function create(version,fingerprint,bundleId) {
     var counts={};
     events.forEach(function(name){counts[name]=0;});
